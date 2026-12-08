@@ -1,5 +1,7 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { createConnection, type Socket } from "node:net";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
 	DISCORD_IPC_OPCODE,
@@ -18,6 +20,18 @@ export type DiscordIpcClientOptions = {
 	readonly onLog?: ((message: string) => void) | undefined;
 };
 
+function getDarwinUserTempDir(): string | undefined {
+	try {
+		const dir = execFileSync("getconf", ["DARWIN_USER_TEMP_DIR"], {
+			encoding: "utf8",
+			timeout: 1_000,
+		}).trim();
+		return dir.length > 0 ? dir : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
 /** Returns candidate Discord IPC socket or named-pipe paths for the current OS. */
 export function getDiscordIpcPaths(
 	platform: NodeJS.Platform = process.platform,
@@ -33,7 +47,15 @@ export function getDiscordIpcPaths(
 	}
 
 	const baseDirs = new Set<string>();
-	const candidates = [env.XDG_RUNTIME_DIR, env.TMPDIR, env.TMP, env.TEMP, "/tmp"];
+	const candidates = [
+		env.XDG_RUNTIME_DIR,
+		env.TMPDIR,
+		platform === "darwin" ? getDarwinUserTempDir() : undefined,
+		tmpdir(),
+		env.TMP,
+		env.TEMP,
+		"/tmp",
+	];
 
 	for (const candidate of candidates) {
 		if (candidate && candidate.length > 0) {
