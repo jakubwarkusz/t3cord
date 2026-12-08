@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { createDefaultConfig } from "../../config/defaults.ts";
-import { isProjectHidden, sanitizeProjectName, sanitizeThreadTitle } from "../privacy.ts";
+import {
+	isProjectHidden,
+	isScratchProject,
+	sanitizeProjectName,
+	sanitizeThreadTitle,
+} from "../privacy.ts";
 
 describe("privacy helpers", () => {
 	const project = {
@@ -55,5 +60,26 @@ describe("privacy helpers", () => {
 				hideThreadTitle: false,
 			}),
 		).toBe("Fix billing bug");
+	});
+
+	it("masks all projects when hideAllProjects is enabled", () => {
+		const base = createDefaultConfig().privacy;
+		const config = { ...base, hideAllProjects: true };
+		expect(isProjectHidden(project, config)).toBe(true);
+		expect(sanitizeProjectName(project, config)).toBe("Private Project");
+	});
+
+	it("replaces T3 Code scratch workspace with scratchProjectLabel", () => {
+		const base = createDefaultConfig().privacy;
+		const scratch = {
+			id: "scratch",
+			title: "No project",
+			workspaceRoot: "/Users/jakub/.t3/scratch",
+		};
+		expect(isScratchProject(scratch)).toBe(true);
+		expect(sanitizeProjectName(scratch, base)).toBe("Scratch");
+		expect(sanitizeProjectName(scratch, { ...base, scratchProjectLabel: "Sandbox" })).toBe(
+			"Sandbox",
+		);
 	});
 });

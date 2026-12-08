@@ -28,9 +28,24 @@ function matchesPattern(value: string, pattern: string): boolean {
 	return normalizedValue === normalizedPattern;
 }
 
+/** Returns `true` when the project represents T3 Code's built-in scratch workspace. */
+export function isScratchProject(project: T3ProjectInfo | null): boolean {
+	if (!project) {
+		return true;
+	}
+	if (project.title.trim().toLowerCase() === "no project") {
+		return true;
+	}
+	const normalizedRoot = project.workspaceRoot.replaceAll("\\", "/").replace(/\/+$/, "");
+	return normalizedRoot.endsWith("/.t3/scratch");
+}
+
 /** Returns `true` when the given project should be masked according to privacy rules. */
 export function isProjectHidden(project: T3ProjectInfo | null, privacy: PrivacyConfig): boolean {
-	if (!project) {
+	if (privacy.hideAllProjects) {
+		return true;
+	}
+	if (!project || isScratchProject(project)) {
 		return false;
 	}
 
@@ -50,15 +65,15 @@ export function isProjectHidden(project: T3ProjectInfo | null, privacy: PrivacyC
 	);
 }
 
-/** Returns the display name for a project, substituting `privateProjectLabel` when hidden. */
+/** Returns the display name for a project, handling hidden and scratch workspaces. */
 export function sanitizeProjectName(project: T3ProjectInfo | null, privacy: PrivacyConfig): string {
-	if (!project) {
-		return "T3 Code";
-	}
 	if (isProjectHidden(project, privacy)) {
 		return privacy.privateProjectLabel;
 	}
-	return project.title;
+	if (isScratchProject(project)) {
+		return privacy.scratchProjectLabel;
+	}
+	return project?.title ?? privacy.scratchProjectLabel;
 }
 
 /** Returns the thread title when permitted by privacy rules, or an empty string otherwise. */

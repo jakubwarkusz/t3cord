@@ -12,7 +12,12 @@ export { decodeIpcFrames, encodeIpcFrame } from "./discord/protocol.ts";
 export type { DecodeFramesResult } from "./discord/protocol.ts";
 export { buildDiscordActivity } from "./presence/builder.ts";
 export type { BuildPresenceInput } from "./presence/builder.ts";
-export { isProjectHidden, sanitizeProjectName, sanitizeThreadTitle } from "./presence/privacy.ts";
+export {
+	isProjectHidden,
+	isScratchProject,
+	sanitizeProjectName,
+	sanitizeThreadTitle,
+} from "./presence/privacy.ts";
 export { resolveProviderMeta } from "./presence/providers.ts";
 export type { T3ProviderMeta } from "./presence/providers.ts";
 export {

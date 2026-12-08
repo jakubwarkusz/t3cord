@@ -1,9 +1,13 @@
 /** Rules controlling what workspace details may be published to Discord. */
 export type PrivacyConfig = {
+	/** Mask every project name regardless of allowlist or blocklist entries. */
+	readonly hideAllProjects: boolean;
 	/** Suppress thread titles in rendered templates. */
 	readonly hideThreadTitle: boolean;
 	/** Replacement label used when a project is hidden by privacy rules. */
 	readonly privateProjectLabel: string;
+	/** Display label used for T3 Code scratch threads (`No project`). */
+	readonly scratchProjectLabel: string;
 	/** Project titles, paths, globs, or `/regex/` patterns that must be masked. */
 	readonly hiddenProjects: readonly string[];
 	/** Optional allowlist. When non-empty, all non-matching projects are masked. */

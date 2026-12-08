@@ -23,8 +23,10 @@ export function createDefaultConfig(): T3CordConfig {
 		idleTimeoutMs: 15 * 60 * 1_000,
 		requireT3Process: true,
 		privacy: {
+			hideAllProjects: false,
 			hideThreadTitle: true,
 			privateProjectLabel: "Private Project",
+			scratchProjectLabel: "Scratch",
 			hiddenProjects: [],
 			allowedProjects: [],
 		},
