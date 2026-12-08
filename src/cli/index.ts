@@ -19,6 +19,7 @@ import { readT3Usage } from "../sources/t3-usage.ts";
 import type { T3CordConfig } from "../types/config.ts";
 import { runDoctor } from "./doctor.ts";
 import { runInitWizard } from "./init.ts";
+import { StartDashboard } from "./start-view.ts";
 import { formatRow, renderBox, ui } from "./ui.ts";
 
 function formatHelpRow(name: string, desc: string): string {
@@ -147,15 +148,36 @@ async function handleStart(
 		? { ...loaded, clientId: clientIdOverride }
 		: loaded;
 
+	const interactive = Boolean(process.stdout.isTTY);
+	const dashboard = interactive
+		? new StartDashboard({
+				configPath,
+				pollIntervalMs: config.pollIntervalMs,
+			})
+		: null;
+
+	dashboard?.render();
+
 	const runner = new T3CordRunner({
 		config,
 		onLog: (message) => {
-			console.log(`${ui.dim("[t3cord]")} ${message}`);
+			if (dashboard) {
+				dashboard.setLog(message);
+			} else {
+				console.log(`[t3cord] ${message}`);
+			}
+		},
+		onActivity: (activity) => {
+			dashboard?.setActivity(activity);
 		},
 	});
 
 	const shutdown = (): void => {
-		console.log(`${ui.dim("[t3cord]")} Shutting down...`);
+		if (dashboard) {
+			console.log(`\n${ui.dim("[t3cord]")} Stopped.`);
+		} else {
+			console.log("[t3cord] Shutting down...");
+		}
 		runner.stop();
 		process.exit(0);
 	};
