@@ -1,7 +1,7 @@
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
-import { createDefaultConfig, DEFAULT_CONFIG_PATH } from "../config/defaults.ts";
-import { loadConfig, saveConfig } from "../config/loader.ts";
+import { DEFAULT_CONFIG_PATH } from "../config/defaults.ts";
+import { loadConfig } from "../config/loader.ts";
 import { buildDiscordActivity } from "../presence/builder.ts";
 import {
 	getAutostartServiceStatus,
@@ -15,6 +15,7 @@ import { readT3State } from "../sources/t3-state.ts";
 import { readT3Usage } from "../sources/t3-usage.ts";
 import type { T3CordConfig } from "../types/config.ts";
 import { runDoctor } from "./doctor.ts";
+import { runInitWizard } from "./init.ts";
 
 function printHelp(): void {
 	console.log(`t3cord: Discord Rich Presence for T3 Code
@@ -26,31 +27,16 @@ Commands:
   start                 Run the Discord RPC daemon in the foreground
   preview               Print the current computed Discord status without connecting
   doctor                Check T3 Code database, usage cache, Discord IPC, and service health
-  init                  Create or update the config file
-  service install       Install background autostart service (launchd / systemd)
+  init                  Interactive setup wizard (pass --yes to skip prompts)
+  service install       Install background autostart service (launchd / systemd / Task Scheduler)
   service uninstall     Remove background autostart service
   service status        Show background autostart service status and recent logs
 
 Options:
   --config <path>       Path to config file (default: ${DEFAULT_CONFIG_PATH})
   --client-id <id>      Discord Application Client ID (for init / start)
+  --yes, -y             Skip interactive prompts in init
   --help, -h            Show this help message`);
-}
-
-function handleInit(configPath: string, clientId: string | undefined): void {
-	const existing = loadConfig(configPath);
-	const next: T3CordConfig = {
-		...createDefaultConfig(),
-		...existing,
-		...(clientId ? { clientId } : {}),
-	};
-	saveConfig(next, configPath);
-	console.log(`Saved config to ${configPath}`);
-	if (next.clientId.length === 0) {
-		console.log(
-			"Next step: create an app at https://discord.com/developers/applications and set `clientId`.",
-		);
-	}
 }
 
 function handlePreview(configPath: string): void {
@@ -126,6 +112,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 		options: {
 			config: { type: "string" },
 			"client-id": { type: "string" },
+			yes: { type: "boolean", short: "y" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
@@ -140,7 +127,12 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 	}
 
 	if (command === "init") {
-		handleInit(configPath, values["client-id"]);
+		await runInitWizard({
+			configPath,
+			clientId: values["client-id"],
+			nonInteractive: Boolean(values.yes || values["client-id"]),
+			cliPath: fileURLToPath(import.meta.url),
+		});
 		return;
 	}
 

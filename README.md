@@ -40,7 +40,7 @@ t3cord init
 t3cord init --client-id <YOUR_CLIENT_ID>
 ```
 
-To run `t3cord` in the background on login (`launchd` on macOS, `systemd --user` on Linux):
+To run `t3cord` in the background on login (`launchd` on macOS, `systemd --user` on Linux, Task Scheduler on Windows):
 
 ```sh
 t3cord service install
@@ -48,15 +48,15 @@ t3cord service install
 
 ## Commands
 
-| Command                          | What it does                                                                                                   |
-| -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `t3cord init [--client-id <id>]` | Writes `~/.config/t3cord/config.json` with default templates and privacy rules.                                |
-| `t3cord preview`                 | Prints the current T3 Code snapshot, token usage, and computed Discord activity without connecting to Discord. |
-| `t3cord doctor`                  | Checks Node, T3 Code database, usage cache, Discord IPC socket, and autostart service health.                  |
-| `t3cord start`                   | Watches T3 Code's SQLite WAL and syncs presence over local Discord IPC.                                        |
-| `t3cord service install`         | Installs and starts a background autostart service (`launchd` or `systemd`).                                   |
-| `t3cord service uninstall`       | Stops and removes the background autostart service.                                                            |
-| `t3cord service status`          | Shows whether the background autostart service is running along with recent logs.                              |
+| Command                    | What it does                                                                                                   |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `t3cord init [--yes]`      | Interactive setup wizard for `~/.config/t3cord/config.json` (pass `--yes` or `--client-id` to skip prompts).   |
+| `t3cord preview`           | Prints the current T3 Code snapshot, token usage, and computed Discord activity without connecting to Discord. |
+| `t3cord doctor`            | Checks Node, T3 Code database, usage cache, Discord IPC socket, and autostart service health.                  |
+| `t3cord start`             | Watches T3 Code's SQLite WAL and syncs presence over local Discord IPC.                                        |
+| `t3cord service install`   | Installs and starts a background autostart service (`launchd`, `systemd`, or Windows Task Scheduler).          |
+| `t3cord service uninstall` | Stops and removes the background autostart service.                                                            |
+| `t3cord service status`    | Shows whether the background autostart service is running along with recent logs.                              |
 
 All commands accept `--config <path>` to override `~/.config/t3cord/config.json`.
 
@@ -103,6 +103,19 @@ Thread titles are hidden by default (`hideThreadTitle: true`). Projects can be m
 ```
 
 When a project matches `hiddenProjects` (or does not match a non-empty `allowedProjects`), its name is replaced with `privateProjectLabel` and its branch and thread title are suppressed.
+
+### Buttons
+
+You can show up to two buttons on your Discord card via `templates.showRepositoryButton` (resolves `git remote origin` for visible GitHub repositories) and `templates.buttons`:
+
+```json
+{
+	"templates": {
+		"showRepositoryButton": true,
+		"buttons": [{ "label": "Website", "url": "https://wrksz.dev" }]
+	}
+}
+```
 
 ## Discord art assets
 
