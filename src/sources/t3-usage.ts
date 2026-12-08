@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
 import type { TokenTotals, UsageSnapshot } from "../types/usage.ts";
 
@@ -222,6 +222,22 @@ export function aggregateUsageDocument(
 	};
 }
 
+type ParsedUsageCacheEntry = {
+	readonly path: string;
+	readonly mtimeMs: number;
+	readonly size: number;
+	readonly cacheDoc: UsageCacheDocument;
+	readonly ratesMtimeMs: number;
+	readonly ratesDoc: Record<string, ModelRateEntry>;
+};
+
+let cachedUsageFile: ParsedUsageCacheEntry | null = null;
+
+/** Clears the in-memory parsed usage file cache. */
+export function clearUsageCache(): void {
+	cachedUsageFile = null;
+}
+
 /** Reads T3 Code's local usage cache and returns token and cost totals. */
 export function readT3Usage(
 	userDataDir: string,
@@ -240,11 +256,30 @@ export function readT3Usage(
 	}
 
 	try {
-		const cacheDoc = JSON.parse(readFileSync(cachePath, "utf8")) as UsageCacheDocument;
+		const stats = statSync(cachePath);
 		const ratesPath = join(userDataDir, "usage-model-rates.json");
+		const ratesMtimeMs = existsSync(ratesPath) ? statSync(ratesPath).mtimeMs : -1;
+
+		if (
+			cachedUsageFile &&
+			cachedUsageFile.path === cachePath &&
+			cachedUsageFile.mtimeMs === stats.mtimeMs &&
+			cachedUsageFile.size === stats.size &&
+			cachedUsageFile.ratesMtimeMs === ratesMtimeMs
+		) {
+			return aggregateUsageDocument(
+				cachedUsageFile.cacheDoc,
+				cachedUsageFile.ratesDoc,
+				nowMs,
+				sessionStartMs,
+				cachePath,
+			);
+		}
+
+		const cacheDoc = JSON.parse(readFileSync(cachePath, "utf8")) as UsageCacheDocument;
 		let ratesDoc: Record<string, ModelRateEntry> = {};
 
-		if (existsSync(ratesPath)) {
+		if (ratesMtimeMs >= 0) {
 			try {
 				const parsedRates = JSON.parse(readFileSync(ratesPath, "utf8")) as ModelRatesFile;
 				ratesDoc = parsedRates.document ?? {};
@@ -252,6 +287,15 @@ export function readT3Usage(
 				ratesDoc = {};
 			}
 		}
+
+		cachedUsageFile = {
+			path: cachePath,
+			mtimeMs: stats.mtimeMs,
+			size: stats.size,
+			cacheDoc,
+			ratesMtimeMs,
+			ratesDoc,
+		};
 
 		return aggregateUsageDocument(cacheDoc, ratesDoc, nowMs, sessionStartMs, cachePath);
 	} catch {
