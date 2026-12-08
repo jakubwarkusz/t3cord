@@ -1,0 +1,65 @@
+{
+	"name": "t3cord",
+	"version": "0.1.0",
+	"description": "Zero-dependency Discord Rich Presence daemon and CLI for T3 Code",
+	"keywords": [
+		"ai-agents",
+		"cli",
+		"discord",
+		"discord-rpc",
+		"rich-presence",
+		"t3-code"
+	],
+	"license": "MIT",
+	"bin": {
+		"t3cord": "./dist/cli.js"
+	},
+	"files": [
+		"dist",
+		"README.md"
+	],
+	"type": "module",
+	"exports": {
+		".": {
+			"import": {
+				"types": "./dist/index.d.ts",
+				"default": "./dist/index.js"
+			}
+		}
+	},
+	"scripts": {
+		"build": "tsdown",
+		"dev": "tsdown --watch",
+		"type-check": "tsc --noEmit",
+		"test": "vitest run",
+		"test:watch": "vitest",
+		"lint": "oxlint --config ./oxlint.config.ts --deny-warnings --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts",
+		"lint:fix": "oxlint --config ./oxlint.config.ts --deny-warnings --fix --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts",
+		"format": "oxfmt --config ./oxfmt.config.ts --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts lefthook.yaml pnpm-workspace.yaml package.json tsconfig.json .github/workflows/ci.yaml",
+		"format:check": "oxfmt --config ./oxfmt.config.ts --check --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts lefthook.yaml pnpm-workspace.yaml package.json tsconfig.json .github/workflows/ci.yaml",
+		"audit:high": "pnpm audit --audit-level high",
+		"verify": "pnpm format:check && pnpm lint && pnpm type-check && pnpm test && pnpm build",
+		"prepare": "[ \"$CI\" = \"true\" ] || lefthook install"
+	},
+	"devDependencies": {
+		"@types/node": "^26.6.11",
+		"lefthook": "^2.3.2",
+		"oxfmt": "^0.82.0",
+		"oxlint": "^1.97.0",
+		"tsdown": "^0.23.8",
+		"typescript": "^7.0.2",
+		"vitest": "^5.1.2"
+	},
+	"devEngines": {
+		"packageManager": {
+			"name": "pnpm",
+			"version": "12.26.0",
+			"onFail": "download"
+		}
+	},
+	"engines": {
+		"node": "^24.11.0 || >=26.0.0",
+		"pnpm": ">=11.0.0"
+	},
+	"packageManager": "pnpm@12.26.0"
+}

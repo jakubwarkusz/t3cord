@@ -1,0 +1,33 @@
+{
+	"compilerOptions": {
+		"lib": ["ESNext"],
+		"target": "ES2023",
+		"module": "Preserve",
+		"moduleDetection": "force",
+		"moduleResolution": "bundler",
+		"allowImportingTsExtensions": true,
+		"verbatimModuleSyntax": true,
+		"noEmit": true,
+		"rootDir": ".",
+		"types": ["node"],
+		"strict": true,
+		"skipLibCheck": true,
+		"exactOptionalPropertyTypes": true,
+		"noFallthroughCasesInSwitch": true,
+		"noImplicitReturns": true,
+		"noUncheckedIndexedAccess": true,
+		"noImplicitOverride": true,
+		"noUnusedLocals": false,
+		"noUnusedParameters": false,
+		"noPropertyAccessFromIndexSignature": false,
+		"noUncheckedSideEffectImports": true,
+		"allowUnreachableCode": false,
+		"allowUnusedLabels": false,
+		"isolatedModules": true,
+		"erasableSyntaxOnly": true,
+		"declaration": true,
+		"isolatedDeclarations": true
+	},
+	"include": ["src/**/*"],
+	"exclude": ["node_modules", "dist", "tsdown.config.ts", "vitest.config.ts"]
+}
