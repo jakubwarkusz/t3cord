@@ -21,7 +21,7 @@
 		"url": "git+https://github.com/jakubwarkusz/t3cord.git"
 	},
 	"bin": {
-		"t3cord": "./dist/cli.js"
+		"t3cord": "dist/cli.js"
 	},
 	"files": [
 		"dist",
