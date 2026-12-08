@@ -1,9 +1,23 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const MACOS_LABEL = "dev.t3cord.agent";
+
+/** Runtime status of the OS-native background autostart service. */
+export type AutostartServiceStatus = {
+	/** Whether the service unit or LaunchAgent file exists on disk. */
+	readonly installed: boolean;
+	/** Whether the service is currently loaded and running. */
+	readonly running: boolean;
+	/** Running process ID when available, or `null`. */
+	readonly pid: number | null;
+	/** Path to the service unit or plist file, or `null` on unsupported platforms. */
+	readonly servicePath: string | null;
+	/** Last few lines of stdout/stderr logs when available. */
+	readonly recentLogs: readonly string[];
+};
 
 /** Returns the macOS LaunchAgent plist path for `t3cord`. */
 export function getLaunchAgentPath(): string {
@@ -129,4 +143,103 @@ export function uninstallAutostartService(platform: NodeJS.Platform = process.pl
 	}
 
 	throw new Error(`Autostart service removal is not supported on ${platform} yet.`);
+}
+
+function readTailLines(filePath: string, maxLines: number): readonly string[] {
+	if (!existsSync(filePath)) {
+		return [];
+	}
+	try {
+		return readFileSync(filePath, "utf8")
+			.split("\n")
+			.map((line) => line.trimEnd())
+			.filter((line) => line.length > 0)
+			.slice(-maxLines);
+	} catch {
+		return [];
+	}
+}
+
+/** Reports whether the background autostart service is installed and running. */
+export function getAutostartServiceStatus(
+	platform: NodeJS.Platform = process.platform,
+): AutostartServiceStatus {
+	if (platform === "darwin") {
+		const plistPath = getLaunchAgentPath();
+		const installed = existsSync(plistPath);
+		const logPath = join(homedir(), ".config", "t3cord", "logs", "stdout.log");
+		let running = false;
+		let pid: number | null = null;
+
+		try {
+			const output = execFileSync("launchctl", ["list"], {
+				encoding: "utf8",
+				timeout: 2_000,
+			});
+			const line = output.split("\n").find((entry) => entry.includes(MACOS_LABEL));
+			if (line) {
+				const firstToken = line.trim().split(/\s+/)[0];
+				const parsed = firstToken ? Number(firstToken) : Number.NaN;
+				if (Number.isInteger(parsed) && parsed > 0) {
+					running = true;
+					pid = parsed;
+				}
+			}
+		} catch {
+			// Ignore launchctl lookup errors
+		}
+
+		return {
+			installed,
+			running,
+			pid,
+			servicePath: plistPath,
+			recentLogs: readTailLines(logPath, 5),
+		};
+	}
+
+	if (platform === "linux") {
+		const unitPath = getSystemdUnitPath();
+		const installed = existsSync(unitPath);
+		let running = false;
+		let pid: number | null = null;
+
+		try {
+			const state = execFileSync("systemctl", ["--user", "is-active", "t3cord.service"], {
+				encoding: "utf8",
+				timeout: 2_000,
+			}).trim();
+			running = state === "active";
+
+			if (running) {
+				const rawPid = execFileSync(
+					"systemctl",
+					["--user", "show", "-p", "MainPID", "--value", "t3cord.service"],
+					{ encoding: "utf8", timeout: 2_000 },
+				).trim();
+				const parsed = Number(rawPid);
+				if (Number.isInteger(parsed) && parsed > 0) {
+					pid = parsed;
+				}
+			}
+		} catch {
+			// Service not active
+		}
+
+		return {
+			installed,
+			running,
+			pid,
+			servicePath: unitPath,
+			recentLogs: [],
+		};
+	}
+
+	return {
+		installed: false,
+		running: false,
+		pid: null,
+		servicePath: null,
+		recentLogs: [],
+	};
 }

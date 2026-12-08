@@ -27,6 +27,7 @@ export {
 	renderTemplate,
 } from "./presence/template.ts";
 export {
+	getAutostartServiceStatus,
 	getLaunchAgentPath,
 	getSystemdUnitPath,
 	installAutostartService,
@@ -34,6 +35,7 @@ export {
 	renderSystemdUnit,
 	uninstallAutostartService,
 } from "./service/autostart.ts";
+export type { AutostartServiceStatus } from "./service/autostart.ts";
 export { T3CordRunner } from "./service/runner.ts";
 export type { RunnerOptions } from "./service/runner.ts";
 export { isT3CodeRunning } from "./sources/t3-process.ts";

@@ -3,12 +3,17 @@ import { parseArgs } from "node:util";
 import { createDefaultConfig, DEFAULT_CONFIG_PATH } from "../config/defaults.ts";
 import { loadConfig, saveConfig } from "../config/loader.ts";
 import { buildDiscordActivity } from "../presence/builder.ts";
-import { installAutostartService, uninstallAutostartService } from "../service/autostart.ts";
+import {
+	getAutostartServiceStatus,
+	installAutostartService,
+	uninstallAutostartService,
+} from "../service/autostart.ts";
 import { T3CordRunner } from "../service/runner.ts";
 import { isT3CodeRunning } from "../sources/t3-process.ts";
 import { readT3State } from "../sources/t3-state.ts";
 import { readT3Usage } from "../sources/t3-usage.ts";
 import type { T3CordConfig } from "../types/config.ts";
+import { runDoctor } from "./doctor.ts";
 
 function printHelp(): void {
 	console.log(`t3cord: Discord Rich Presence for T3 Code
@@ -19,9 +24,11 @@ Usage:
 Commands:
   start                 Run the Discord RPC daemon in the foreground
   preview               Print the current computed Discord status without connecting
+  doctor                Check T3 Code database, usage cache, Discord IPC, and service health
   init                  Create or update the config file
   service install       Install background autostart service (launchd / systemd)
   service uninstall     Remove background autostart service
+  service status        Show background autostart service status and recent logs
 
 Options:
   --config <path>       Path to config file (default: ${DEFAULT_CONFIG_PATH})
@@ -137,6 +144,14 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 		return;
 	}
 
+	if (command === "doctor") {
+		const healthy = runDoctor(configPath);
+		if (!healthy) {
+			process.exitCode = 1;
+		}
+		return;
+	}
+
 	if (command === "start") {
 		await handleStart(configPath, values["client-id"]);
 		return;
@@ -152,6 +167,23 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 		if (subcommand === "uninstall") {
 			const removed = uninstallAutostartService();
 			console.log(`Removed autostart service: ${removed}`);
+			return;
+		}
+		if (subcommand === "status") {
+			const status = getAutostartServiceStatus();
+			console.log(
+				status.running
+					? `Running (PID ${status.pid ?? "unknown"})`
+					: status.installed
+						? "Installed (stopped)"
+						: "Not installed",
+			);
+			if (status.servicePath) {
+				console.log(`Service: ${status.servicePath}`);
+			}
+			for (const line of status.recentLogs) {
+				console.log(line);
+			}
 			return;
 		}
 		console.error(`Unknown service action: ${subcommand ?? "(missing)"}`);

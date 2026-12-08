@@ -52,9 +52,11 @@ t3cord service install
 | -------------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `t3cord init [--client-id <id>]` | Writes `~/.config/t3cord/config.json` with default templates and privacy rules.                                |
 | `t3cord preview`                 | Prints the current T3 Code snapshot, token usage, and computed Discord activity without connecting to Discord. |
+| `t3cord doctor`                  | Checks Node, T3 Code database, usage cache, Discord IPC socket, and autostart service health.                  |
 | `t3cord start`                   | Watches T3 Code's SQLite WAL and syncs presence over local Discord IPC.                                        |
 | `t3cord service install`         | Installs and starts a background autostart service (`launchd` or `systemd`).                                   |
 | `t3cord service uninstall`       | Stops and removes the background autostart service.                                                            |
+| `t3cord service status`          | Shows whether the background autostart service is running along with recent logs.                              |
 
 All commands accept `--config <path>` to override `~/.config/t3cord/config.json`.
 
@@ -90,8 +92,10 @@ Thread titles are hidden by default (`hideThreadTitle: true`). Projects can be m
 ```json
 {
 	"privacy": {
+		"hideAllProjects": false,
 		"hideThreadTitle": true,
 		"privateProjectLabel": "Private Project",
+		"scratchProjectLabel": "Scratch",
 		"hiddenProjects": ["client-*", "/^internal-/"],
 		"allowedProjects": []
 	}
