@@ -2,9 +2,9 @@ import type { DiscordActivity } from "../types/discord.ts";
 import { formatRow, renderBox, ui } from "./ui.ts";
 
 const BANNER_LINES: readonly string[] = [
-	" ▀█▀ █▀▀█ █▀▀ █▀▀█ █▀▀█ █▀▀▄",
-	"  █  ░░▀▄ █░░ █░░█ █▄▄▀ █░░█",
-	"  ▀  █▄▄█ ▀▀▀ ▀▀▀▀ ▀░▀▀ ▀▀▀░",
+	" ▀█▀  ▀▀█  █▀▀  █▀▀█  █▀▀█  █▀▀▄",
+	"  █    ▀█  █    █  █  █▄▄▀  █  █",
+	"  ▀   ▀▀▀  ▀▀▀  ▀▀▀▀  ▀  ▀  ▀▀▀ ",
 ];
 
 /** Options for rendering the interactive foreground `t3cord start` terminal view. */
@@ -32,9 +32,9 @@ export class StartDashboard {
 	/** Updates the displayed connection message and redraws if changed. */
 	public setLog(message: string): void {
 		if (message.startsWith("Connected to Discord IPC")) {
-			this.#connectionText = ui.green(`● ${message}`);
+			this.#connectionText = ui.green("● Connected to Discord");
 		} else if (message.startsWith("Waiting for Discord")) {
-			this.#connectionText = ui.yellow(`○ ${message}`);
+			this.#connectionText = ui.yellow("○ Waiting for Discord");
 		} else {
 			this.#connectionText = ui.dim(message);
 		}
