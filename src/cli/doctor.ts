@@ -5,7 +5,7 @@ import { getAutostartServiceStatus } from "../service/autostart.ts";
 import { isT3CodeRunning } from "../sources/t3-process.ts";
 import { getT3DatabasePath, readT3State } from "../sources/t3-state.ts";
 import { findLatestUsageCacheFile } from "../sources/t3-usage.ts";
-import { ui } from "./ui.ts";
+import { ISSUES_URL, ui } from "./ui.ts";
 
 type CheckLevel = "ok" | "warn" | "fail";
 
@@ -114,7 +114,10 @@ export function runDoctor(configPath: string): boolean {
 	console.log("");
 
 	if (failures > 0) {
-		console.log(ui.fail(`${failures} failed, ${warnings} warnings\n`));
+		console.log(ui.fail(`${failures} failed, ${warnings} warnings`));
+		console.log(
+			`  ${ui.dim("Report an issue:")} ${ui.link("github.com/jakubwarkusz/t3cord/issues", ISSUES_URL)}\n`,
+		);
 		return false;
 	}
 	if (warnings > 0) {

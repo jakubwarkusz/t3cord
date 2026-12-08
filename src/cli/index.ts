@@ -20,7 +20,7 @@ import type { T3CordConfig } from "../types/config.ts";
 import { runDoctor } from "./doctor.ts";
 import { runInitWizard } from "./init.ts";
 import { StartDashboard } from "./start-view.ts";
-import { formatRow, renderBox, ui } from "./ui.ts";
+import { formatRow, ISSUES_URL, renderBox, REPO_URL, ui } from "./ui.ts";
 
 function formatHelpRow(name: string, desc: string): string {
 	return `  ${ui.cyan(name.padEnd(22, " "))} ${ui.dim(desc)}`;
@@ -50,6 +50,10 @@ function printHelp(): void {
 			formatHelpRow("--json", "Output raw JSON (for preview)"),
 			formatHelpRow("--yes, -y", "Skip interactive prompts in init"),
 			formatHelpRow("--help, -h", "Show this help message"),
+			"",
+			ui.bold("Links"),
+			formatRow("GitHub", ui.link("github.com/jakubwarkusz/t3cord", REPO_URL), 10),
+			formatRow("Issues", ui.link("github.com/jakubwarkusz/t3cord/issues", ISSUES_URL), 10),
 			"",
 		].join("\n"),
 	);

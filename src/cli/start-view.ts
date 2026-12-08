@@ -1,5 +1,5 @@
 import type { DiscordActivity } from "../types/discord.ts";
-import { formatRow, renderBox, ui } from "./ui.ts";
+import { formatRow, renderBox, REPO_URL, ui } from "./ui.ts";
 
 const BANNER_LINES: readonly string[] = [
 	" ▀█▀  ▀▀█  █▀▀  █▀▀█  █▀▀█  █▀▀▄",
@@ -95,6 +95,7 @@ export class StartDashboard {
 				),
 				12,
 			),
+			formatRow("GitHub", ui.link("github.com/jakubwarkusz/t3cord", REPO_URL), 12),
 			"",
 			`  ${ui.dim("Press Ctrl+C to stop")}`,
 			"",
