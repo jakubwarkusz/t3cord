@@ -16,6 +16,8 @@ export type AutostartServiceStatus = {
 	readonly pid: number | null;
 	/** Path to the service unit or plist file, or `null` on unsupported platforms. */
 	readonly servicePath: string | null;
+	/** Path to the `cli.js` entry configured inside the installed service, or `null`. */
+	readonly binaryPath: string | null;
 	/** Last few lines of stdout/stderr logs when available. */
 	readonly recentLogs: readonly string[];
 };
@@ -227,6 +229,30 @@ function readTailLines(filePath: string, maxLines: number): readonly string[] {
 	}
 }
 
+function readInstalledBinaryPath(servicePath: string, platform: NodeJS.Platform): string | null {
+	if (!existsSync(servicePath)) {
+		return null;
+	}
+	try {
+		const content = readFileSync(servicePath, "utf8");
+		if (platform === "darwin") {
+			const matches = [...content.matchAll(/<string>([^<]+)<\/string>/g)];
+			return matches[2]?.[1] ?? null;
+		}
+		if (platform === "linux") {
+			const match = /^ExecStart=\S+\s+(\S+)\s+start/m.exec(content);
+			return match?.[1] ?? null;
+		}
+		if (platform === "win32") {
+			const match = /""([^"]+)""\s+""([^"]+)""\s+start/.exec(content);
+			return match?.[2] ?? null;
+		}
+	} catch {
+		return null;
+	}
+	return null;
+}
+
 /** Reports whether the background autostart service is installed and running. */
 export function getAutostartServiceStatus(
 	platform: NodeJS.Platform = process.platform,
@@ -261,6 +287,7 @@ export function getAutostartServiceStatus(
 			running,
 			pid,
 			servicePath: plistPath,
+			binaryPath: readInstalledBinaryPath(plistPath, "darwin"),
 			recentLogs: readTailLines(logPath, 5),
 		};
 	}
@@ -298,6 +325,7 @@ export function getAutostartServiceStatus(
 			running,
 			pid,
 			servicePath: unitPath,
+			binaryPath: readInstalledBinaryPath(unitPath, "linux"),
 			recentLogs: [],
 		};
 	}
@@ -323,6 +351,7 @@ export function getAutostartServiceStatus(
 			running,
 			pid: null,
 			servicePath: launcherPath,
+			binaryPath: readInstalledBinaryPath(launcherPath, "win32"),
 			recentLogs: [],
 		};
 	}
@@ -332,6 +361,7 @@ export function getAutostartServiceStatus(
 		running: false,
 		pid: null,
 		servicePath: null,
+		binaryPath: null,
 		recentLogs: [],
 	};
 }

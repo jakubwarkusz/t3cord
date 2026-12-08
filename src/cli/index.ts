@@ -1,4 +1,5 @@
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DEFAULT_CONFIG_PATH } from "../config/defaults.ts";
@@ -22,15 +23,26 @@ import { runInitWizard } from "./init.ts";
 import { StartDashboard } from "./start-view.ts";
 import { formatRow, ISSUES_URL, renderBox, REPO_URL, ui } from "./ui.ts";
 
+function readPackageVersion(): string {
+	try {
+		const pkgPath = join(dirname(fileURLToPath(import.meta.url)), "..", "package.json");
+		const parsed = JSON.parse(readFileSync(pkgPath, "utf8")) as { readonly version?: unknown };
+		return typeof parsed.version === "string" ? parsed.version : "0.0.0";
+	} catch {
+		return "0.0.0";
+	}
+}
+
 function formatHelpRow(name: string, desc: string): string {
 	return `  ${ui.cyan(name.padEnd(22, " "))} ${ui.dim(desc)}`;
 }
 
 function printHelp(): void {
+	const version = readPackageVersion();
 	console.log(
 		[
 			"",
-			`${ui.bold("t3cord")} ${ui.dim("Discord Rich Presence for T3 Code")}`,
+			`${ui.bold("t3cord")} ${ui.dim(`v${version}`)} ${ui.dim("Discord Rich Presence for T3 Code")}`,
 			"",
 			ui.bold("Usage"),
 			`  t3cord ${ui.cyan("<command>")} ${ui.dim("[options]")}`,
@@ -41,14 +53,19 @@ function printHelp(): void {
 			formatHelpRow("doctor", "Check T3 Code DB, usage cache, Discord IPC, and service"),
 			formatHelpRow("init", "Interactive setup wizard (pass --yes to skip prompts)"),
 			formatHelpRow("service install", "Install background autostart service"),
+			formatHelpRow(
+				"service restart",
+				"Reload background autostart service with current binary",
+			),
 			formatHelpRow("service uninstall", "Remove background autostart service"),
-			formatHelpRow("service status", "Show background autostart status and recent logs"),
+			formatHelpRow("service status", "Show background autostart status, version, and logs"),
 			"",
 			ui.bold("Options"),
 			formatHelpRow("--config <path>", `Config path (default: ${DEFAULT_CONFIG_PATH})`),
 			formatHelpRow("--client-id <id>", "Override Discord Application Client ID"),
 			formatHelpRow("--json", "Output raw JSON (for preview)"),
 			formatHelpRow("--yes, -y", "Skip interactive prompts in init"),
+			formatHelpRow("--version, -v", "Print t3cord version"),
 			formatHelpRow("--help, -h", "Show this help message"),
 			"",
 			ui.bold("Links"),
@@ -160,7 +177,11 @@ async function handleStart(
 			})
 		: null;
 
-	dashboard?.render();
+	if (dashboard) {
+		dashboard.render();
+	} else {
+		console.log(`[t3cord] v${readPackageVersion()} started`);
+	}
 
 	const runner = new T3CordRunner({
 		config,
@@ -202,6 +223,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 			"client-id": { type: "string" },
 			json: { type: "boolean" },
 			yes: { type: "boolean", short: "y" },
+			version: { type: "boolean", short: "v" },
 			help: { type: "boolean", short: "h" },
 		},
 	});
@@ -209,6 +231,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 	const command = positionals[0];
 	const subcommand = positionals[1];
 	const configPath = values.config ?? DEFAULT_CONFIG_PATH;
+
+	if (values.version) {
+		console.log(`t3cord v${readPackageVersion()}`);
+		return;
+	}
 
 	if (values.help || !command) {
 		printHelp();
@@ -244,10 +271,11 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 	}
 
 	if (command === "service") {
-		if (subcommand === "install") {
+		if (subcommand === "install" || subcommand === "restart") {
 			const cliPath = fileURLToPath(import.meta.url);
 			const installed = installAutostartService(process.execPath, cliPath, configPath);
-			console.log(ui.ok(`Installed autostart service: ${ui.cyan(installed)}`));
+			const verb = subcommand === "restart" ? "Restarted" : "Installed";
+			console.log(ui.ok(`${verb} autostart service: ${ui.cyan(installed)}`));
 			return;
 		}
 		if (subcommand === "uninstall") {
@@ -257,7 +285,8 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 		}
 		if (subcommand === "status") {
 			const status = getAutostartServiceStatus();
-			console.log(`\n${ui.bold("t3cord")} ${ui.dim("service")}\n`);
+			const version = readPackageVersion();
+			console.log(`\n${ui.bold("t3cord")} ${ui.dim(`service (v${version})`)}\n`);
 			console.log(
 				formatRow(
 					"Status",
@@ -268,6 +297,10 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 							: ui.dim("○ not installed"),
 				),
 			);
+			console.log(formatRow("CLI version", `v${version}`));
+			if (status.binaryPath) {
+				console.log(formatRow("Binary", ui.dim(status.binaryPath)));
+			}
 			if (status.servicePath) {
 				console.log(formatRow("Service", ui.dim(status.servicePath)));
 			}
