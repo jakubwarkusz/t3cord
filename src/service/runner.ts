@@ -1,12 +1,16 @@
 import { existsSync, watch, type FSWatcher } from "node:fs";
+import { DatabaseSync } from "node:sqlite";
 import { DiscordIpcClient } from "../discord/client.ts";
 import { buildDiscordActivity } from "../presence/builder.ts";
 import { resolveGitHubRepositoryUrl } from "../sources/git-remote.ts";
 import { isT3CodeRunning } from "../sources/t3-process.ts";
-import { getT3DatabasePath, readT3State } from "../sources/t3-state.ts";
+import { getT3DatabasePath, readT3StateFromDatabase } from "../sources/t3-state.ts";
 import { readT3Usage } from "../sources/t3-usage.ts";
 import type { T3CordConfig } from "../types/config.ts";
 import type { DiscordActivity } from "../types/discord.ts";
+import type { T3StateSnapshot } from "../types/t3.ts";
+
+const PROCESS_CHECK_TTL_MS = 20_000;
 
 /** Options for constructing a `T3CordRunner` daemon instance. */
 export type RunnerOptions = {
@@ -28,6 +32,9 @@ export class T3CordRunner {
 	#timer: NodeJS.Timeout | null = null;
 	#debounceTimer: NodeJS.Timeout | null = null;
 	#watcher: FSWatcher | null = null;
+	#db: DatabaseSync | null = null;
+	#lastProcessCheckAt = 0;
+	#lastProcessRunning = true;
 	#stopped = false;
 	#syncInFlight = false;
 
@@ -76,9 +83,57 @@ export class T3CordRunner {
 			this.#watcher.close();
 			this.#watcher = null;
 		}
+		this.#closeDatabase();
 
 		this.#client.clearActivity();
 		this.#client.disconnect();
+	}
+
+	#closeDatabase(): void {
+		if (this.#db) {
+			try {
+				this.#db.close();
+			} catch {
+				// Ignore close errors
+			}
+			this.#db = null;
+		}
+	}
+
+	#readState(): T3StateSnapshot | null {
+		const dbPath = getT3DatabasePath(this.#config.t3UserDataDir);
+		if (!existsSync(dbPath)) {
+			this.#closeDatabase();
+			return null;
+		}
+
+		try {
+			if (!this.#db) {
+				this.#db = new DatabaseSync(dbPath, { readOnly: true });
+			}
+			return readT3StateFromDatabase(this.#db);
+		} catch {
+			this.#closeDatabase();
+			try {
+				this.#db = new DatabaseSync(dbPath, { readOnly: true });
+				return readT3StateFromDatabase(this.#db);
+			} catch {
+				this.#closeDatabase();
+				return null;
+			}
+		}
+	}
+
+	#isT3Active(nowMs: number): boolean {
+		if (!this.#config.requireT3Process) {
+			return true;
+		}
+		if (nowMs - this.#lastProcessCheckAt < PROCESS_CHECK_TTL_MS) {
+			return this.#lastProcessRunning;
+		}
+		this.#lastProcessRunning = isT3CodeRunning();
+		this.#lastProcessCheckAt = nowMs;
+		return this.#lastProcessRunning;
 	}
 
 	#watchDatabaseWal(): void {
@@ -93,6 +148,8 @@ export class T3CordRunner {
 				if (this.#stopped) {
 					return;
 				}
+				this.#lastProcessRunning = true;
+				this.#lastProcessCheckAt = Date.now();
 				if (this.#debounceTimer) {
 					clearTimeout(this.#debounceTimer);
 				}
@@ -112,20 +169,21 @@ export class T3CordRunner {
 
 		this.#syncInFlight = true;
 		try {
-			if (this.#config.requireT3Process && !isT3CodeRunning()) {
+			const nowMs = Date.now();
+			if (!this.#isT3Active(nowMs)) {
 				this.#client.clearActivity();
 				this.#onActivity?.(null);
 				return;
 			}
 
-			const state = readT3State(this.#config.t3UserDataDir);
+			const state = this.#readState();
 			if (!state) {
 				this.#client.clearActivity();
 				this.#onActivity?.(null);
 				return;
 			}
 
-			const usage = readT3Usage(this.#config.t3UserDataDir, this.#sessionStartMs);
+			const usage = readT3Usage(this.#config.t3UserDataDir, this.#sessionStartMs, nowMs);
 			const repositoryUrl = this.#config.templates.showRepositoryButton
 				? resolveGitHubRepositoryUrl(state.activeProject?.workspaceRoot ?? null)
 				: null;

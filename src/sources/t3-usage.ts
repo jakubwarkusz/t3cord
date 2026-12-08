@@ -222,20 +222,26 @@ export function aggregateUsageDocument(
 	};
 }
 
-type ParsedUsageCacheEntry = {
+type CachedUsageSnapshotEntry = {
 	readonly path: string;
 	readonly mtimeMs: number;
 	readonly size: number;
-	readonly cacheDoc: UsageCacheDocument;
 	readonly ratesMtimeMs: number;
-	readonly ratesDoc: Record<string, ModelRateEntry>;
+	readonly dayKey: number;
+	readonly sessionStartMs: number;
+	readonly snapshot: UsageSnapshot;
 };
 
-let cachedUsageFile: ParsedUsageCacheEntry | null = null;
+let cachedUsageSnapshot: CachedUsageSnapshotEntry | null = null;
 
-/** Clears the in-memory parsed usage file cache. */
+function getLocalDayKey(nowMs: number): number {
+	const d = new Date(nowMs);
+	return d.getFullYear() * 10_000 + (d.getMonth() + 1) * 100 + d.getDate();
+}
+
+/** Clears the in-memory aggregated usage snapshot cache. */
 export function clearUsageCache(): void {
-	cachedUsageFile = null;
+	cachedUsageSnapshot = null;
 }
 
 /** Reads T3 Code's local usage cache and returns token and cost totals. */
@@ -259,21 +265,18 @@ export function readT3Usage(
 		const stats = statSync(cachePath);
 		const ratesPath = join(userDataDir, "usage-model-rates.json");
 		const ratesMtimeMs = existsSync(ratesPath) ? statSync(ratesPath).mtimeMs : -1;
+		const dayKey = getLocalDayKey(nowMs);
 
 		if (
-			cachedUsageFile &&
-			cachedUsageFile.path === cachePath &&
-			cachedUsageFile.mtimeMs === stats.mtimeMs &&
-			cachedUsageFile.size === stats.size &&
-			cachedUsageFile.ratesMtimeMs === ratesMtimeMs
+			cachedUsageSnapshot &&
+			cachedUsageSnapshot.path === cachePath &&
+			cachedUsageSnapshot.mtimeMs === stats.mtimeMs &&
+			cachedUsageSnapshot.size === stats.size &&
+			cachedUsageSnapshot.ratesMtimeMs === ratesMtimeMs &&
+			cachedUsageSnapshot.dayKey === dayKey &&
+			cachedUsageSnapshot.sessionStartMs === sessionStartMs
 		) {
-			return aggregateUsageDocument(
-				cachedUsageFile.cacheDoc,
-				cachedUsageFile.ratesDoc,
-				nowMs,
-				sessionStartMs,
-				cachePath,
-			);
+			return cachedUsageSnapshot.snapshot;
 		}
 
 		const cacheDoc = JSON.parse(readFileSync(cachePath, "utf8")) as UsageCacheDocument;
@@ -288,16 +291,25 @@ export function readT3Usage(
 			}
 		}
 
-		cachedUsageFile = {
+		const snapshot = aggregateUsageDocument(
+			cacheDoc,
+			ratesDoc,
+			nowMs,
+			sessionStartMs,
+			cachePath,
+		);
+
+		cachedUsageSnapshot = {
 			path: cachePath,
 			mtimeMs: stats.mtimeMs,
 			size: stats.size,
-			cacheDoc,
 			ratesMtimeMs,
-			ratesDoc,
+			dayKey,
+			sessionStartMs,
+			snapshot,
 		};
 
-		return aggregateUsageDocument(cacheDoc, ratesDoc, nowMs, sessionStartMs, cachePath);
+		return snapshot;
 	} catch {
 		return {
 			todayTokens: EMPTY_TOKENS,
