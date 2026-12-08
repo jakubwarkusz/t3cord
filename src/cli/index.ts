@@ -1,3 +1,4 @@
+import { realpathSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { DEFAULT_CONFIG_PATH } from "../config/defaults.ts";
@@ -193,10 +194,18 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 	process.exitCode = 1;
 }
 
-const isDirectExecution =
-	process.argv[1] !== undefined && fileURLToPath(import.meta.url) === process.argv[1];
+function isDirectExecution(): boolean {
+	if (!process.argv[1]) {
+		return false;
+	}
+	try {
+		return realpathSync(fileURLToPath(import.meta.url)) === realpathSync(process.argv[1]);
+	} catch {
+		return fileURLToPath(import.meta.url) === process.argv[1];
+	}
+}
 
-if (isDirectExecution) {
+if (isDirectExecution()) {
 	runCli().catch((error: unknown) => {
 		const message = error instanceof Error ? error.message : String(error);
 		console.error(`[t3cord] ${message}`);
