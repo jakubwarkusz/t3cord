@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
 const MACOS_LABEL = "dev.t3cord.agent";
+const WINDOWS_TASK_NAME = "T3Cord";
 
 /** Runtime status of the OS-native background autostart service. */
 export type AutostartServiceStatus = {
@@ -27,6 +28,26 @@ export function getLaunchAgentPath(): string {
 /** Returns the Linux systemd user service unit path for `t3cord`. */
 export function getSystemdUnitPath(): string {
 	return join(homedir(), ".config", "systemd", "user", "t3cord.service");
+}
+
+/** Returns the Windows hidden launcher script path for `t3cord`. */
+export function getWindowsLauncherPath(env: NodeJS.ProcessEnv = process.env): string {
+	const appData = env.APPDATA ?? join(homedir(), "AppData", "Roaming");
+	return join(appData, "t3cord", "start.vbs");
+}
+
+function escapeVbsArg(value: string): string {
+	return value.replaceAll('"', '""');
+}
+
+/** Renders a Windows VBScript launcher that starts `t3cord` without a console window. */
+export function renderWindowsLauncherVbs(
+	nodePath: string,
+	cliPath: string,
+	configPath: string,
+): string {
+	const command = `""${escapeVbsArg(nodePath)}"" ""${escapeVbsArg(cliPath)}"" start --config ""${escapeVbsArg(configPath)}""`;
+	return `Set shell = CreateObject("WScript.Shell")\r\nshell.Run "${command}", 0, False\r\n`;
 }
 
 /** Renders a macOS `launchd` plist that starts `t3cord` at login. */
@@ -109,6 +130,32 @@ export function installAutostartService(
 		return unitPath;
 	}
 
+	if (platform === "win32") {
+		const launcherPath = getWindowsLauncherPath();
+		mkdirSync(dirname(launcherPath), { recursive: true });
+		writeFileSync(
+			launcherPath,
+			renderWindowsLauncherVbs(nodePath, cliPath, configPath),
+			"utf8",
+		);
+		execFileSync(
+			"schtasks",
+			[
+				"/Create",
+				"/F",
+				"/SC",
+				"ONLOGON",
+				"/TN",
+				WINDOWS_TASK_NAME,
+				"/TR",
+				`wscript.exe "${launcherPath}"`,
+			],
+			{ stdio: "ignore" },
+		);
+		execFileSync("schtasks", ["/Run", "/TN", WINDOWS_TASK_NAME], { stdio: "ignore" });
+		return launcherPath;
+	}
+
 	throw new Error(`Autostart service installation is not supported on ${platform} yet.`);
 }
 
@@ -140,6 +187,26 @@ export function uninstallAutostartService(platform: NodeJS.Platform = process.pl
 			rmSync(unitPath, { force: true });
 		}
 		return unitPath;
+	}
+
+	if (platform === "win32") {
+		const launcherPath = getWindowsLauncherPath();
+		try {
+			execFileSync("schtasks", ["/End", "/TN", WINDOWS_TASK_NAME], { stdio: "ignore" });
+		} catch {
+			// Ignore if not running
+		}
+		try {
+			execFileSync("schtasks", ["/Delete", "/F", "/TN", WINDOWS_TASK_NAME], {
+				stdio: "ignore",
+			});
+		} catch {
+			// Ignore if task does not exist
+		}
+		if (existsSync(launcherPath)) {
+			rmSync(launcherPath, { force: true });
+		}
+		return launcherPath;
 	}
 
 	throw new Error(`Autostart service removal is not supported on ${platform} yet.`);
@@ -231,6 +298,31 @@ export function getAutostartServiceStatus(
 			running,
 			pid,
 			servicePath: unitPath,
+			recentLogs: [],
+		};
+	}
+
+	if (platform === "win32") {
+		const launcherPath = getWindowsLauncherPath();
+		const installed = existsSync(launcherPath);
+		let running = false;
+
+		try {
+			const output = execFileSync(
+				"schtasks",
+				["/Query", "/TN", WINDOWS_TASK_NAME, "/FO", "LIST"],
+				{ encoding: "utf8", timeout: 2_000 },
+			);
+			running = /Status:\s+Running/i.test(output);
+		} catch {
+			// Task not found
+		}
+
+		return {
+			installed,
+			running,
+			pid: null,
+			servicePath: launcherPath,
 			recentLogs: [],
 		};
 	}

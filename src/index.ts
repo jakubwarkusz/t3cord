@@ -30,9 +30,11 @@ export {
 	getAutostartServiceStatus,
 	getLaunchAgentPath,
 	getSystemdUnitPath,
+	getWindowsLauncherPath,
 	installAutostartService,
 	renderLaunchdPlist,
 	renderSystemdUnit,
+	renderWindowsLauncherVbs,
 	uninstallAutostartService,
 } from "./service/autostart.ts";
 export type { AutostartServiceStatus } from "./service/autostart.ts";
