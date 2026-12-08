@@ -9,11 +9,18 @@
 
 ## Install
 
-Requires Node 24.11+ or 26+ and pnpm 11+.
+Requires Node 24.11+ or 26+. Run directly without installing:
 
 ```sh
-pnpm install
-pnpm build
+npx t3cord start
+```
+
+Or install globally (recommended if you want background autostart):
+
+```sh
+pnpm add -g t3cord
+# or
+npm install -g t3cord
 ```
 
 ## Quick start
@@ -21,22 +28,22 @@ pnpm build
 `t3cord` ships with a default Discord application ID and art assets, so you can run it immediately:
 
 ```sh
-node dist/cli.js preview
-node dist/cli.js start
+t3cord preview
+t3cord start
 ```
 
 To customize templates, privacy rules, or use your own Discord Application ID:
 
 ```sh
-node dist/cli.js init
+t3cord init
 # or with a custom Discord app:
-node dist/cli.js init --client-id <YOUR_CLIENT_ID>
+t3cord init --client-id <YOUR_CLIENT_ID>
 ```
 
 To run `t3cord` in the background on login (`launchd` on macOS, `systemd --user` on Linux):
 
 ```sh
-node dist/cli.js service install
+t3cord service install
 ```
 
 ## Commands
