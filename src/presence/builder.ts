@@ -1,8 +1,17 @@
 import type { T3CordConfig } from "../types/config.ts";
-import type { DiscordActivity, DiscordActivityAssets } from "../types/discord.ts";
+import type {
+	DiscordActivity,
+	DiscordActivityAssets,
+	DiscordActivityButton,
+} from "../types/discord.ts";
 import type { T3StateSnapshot } from "../types/t3.ts";
 import type { UsageSnapshot } from "../types/usage.ts";
-import { isProjectHidden, sanitizeProjectName, sanitizeThreadTitle } from "./privacy.ts";
+import {
+	isProjectHidden,
+	isScratchProject,
+	sanitizeProjectName,
+	sanitizeThreadTitle,
+} from "./privacy.ts";
 import { resolveProviderMeta } from "./providers.ts";
 import { formatCompactNumber, formatUsd, renderTemplate } from "./template.ts";
 
@@ -16,6 +25,8 @@ export type BuildPresenceInput = {
 	readonly config: T3CordConfig;
 	/** Session start timestamp in Unix milliseconds. */
 	readonly sessionStartMs: number;
+	/** Optional public GitHub repository URL resolved for the active workspace. */
+	readonly repositoryUrl?: string | null | undefined;
 	/** Current timestamp in Unix milliseconds. Defaults to `Date.now()`. */
 	readonly nowMs?: number | undefined;
 };
@@ -119,6 +130,24 @@ export function buildDiscordActivity(input: BuildPresenceInput): DiscordActivity
 		...(smallImageKey !== null && providerMeta ? { small_text: providerMeta.label } : {}),
 	};
 
+	const buttons: DiscordActivityButton[] = [];
+	if (
+		config.templates.showRepositoryButton &&
+		!hiddenProject &&
+		!isScratchProject(state.activeProject) &&
+		input.repositoryUrl
+	) {
+		buttons.push({ label: "View repository", url: input.repositoryUrl });
+	}
+	for (const button of config.templates.buttons) {
+		if (buttons.length >= 2) {
+			break;
+		}
+		if (!buttons.some((existing) => existing.url === button.url)) {
+			buttons.push(button);
+		}
+	}
+
 	return {
 		...(details.length > 0 ? { details } : {}),
 		...(stateLine.length > 0 ? { state: stateLine } : {}),
@@ -126,5 +155,6 @@ export function buildDiscordActivity(input: BuildPresenceInput): DiscordActivity
 			? { timestamps: { start: Math.floor(input.sessionStartMs / 1_000) } }
 			: {}),
 		...(Object.keys(assets).length > 0 ? { assets } : {}),
+		...(buttons.length > 0 ? { buttons } : {}),
 	};
 }

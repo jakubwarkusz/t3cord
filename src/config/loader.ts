@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import type { PrivacyConfig, T3CordConfig, TemplateConfig } from "../types/config.ts";
+import type { DiscordActivityButton } from "../types/discord.ts";
 import { createDefaultConfig, DEFAULT_CONFIG_PATH } from "./defaults.ts";
 
 type DeepPartialConfig = {
@@ -43,6 +44,30 @@ function mergeSection<T extends Record<string, unknown>>(
 	return result as T;
 }
 
+function parseButtons(value: unknown): readonly DiscordActivityButton[] {
+	if (!Array.isArray(value)) {
+		return [];
+	}
+
+	const buttons: DiscordActivityButton[] = [];
+	for (const entry of value) {
+		const record = asObject(entry);
+		const label = typeof record.label === "string" ? record.label.trim() : "";
+		const url = typeof record.url === "string" ? record.url.trim() : "";
+		if (
+			label.length >= 1 &&
+			label.length <= 32 &&
+			(url.startsWith("https://") || url.startsWith("http://"))
+		) {
+			buttons.push({ label, url });
+		}
+		if (buttons.length >= 2) {
+			break;
+		}
+	}
+	return buttons;
+}
+
 /** Merges a raw parsed config object with default values, ignoring invalid fields. */
 export function mergeConfig(raw: unknown): T3CordConfig {
 	const defaults = createDefaultConfig();
@@ -73,7 +98,10 @@ export function mergeConfig(raw: unknown): T3CordConfig {
 				? input.requireT3Process
 				: defaults.requireT3Process,
 		privacy: mergeSection<PrivacyConfig>(defaults.privacy, asObject(input.privacy)),
-		templates: mergeSection<TemplateConfig>(defaults.templates, asObject(input.templates)),
+		templates: {
+			...mergeSection<TemplateConfig>(defaults.templates, asObject(input.templates)),
+			buttons: parseButtons(asObject(input.templates).buttons),
+		},
 	};
 }
 

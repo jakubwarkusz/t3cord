@@ -1,6 +1,7 @@
 import { existsSync, watch, type FSWatcher } from "node:fs";
 import { DiscordIpcClient } from "../discord/client.ts";
 import { buildDiscordActivity } from "../presence/builder.ts";
+import { resolveGitHubRepositoryUrl } from "../sources/git-remote.ts";
 import { isT3CodeRunning } from "../sources/t3-process.ts";
 import { getT3DatabasePath, readT3State } from "../sources/t3-state.ts";
 import { readT3Usage } from "../sources/t3-usage.ts";
@@ -125,11 +126,15 @@ export class T3CordRunner {
 			}
 
 			const usage = readT3Usage(this.#config.t3UserDataDir, this.#sessionStartMs);
+			const repositoryUrl = this.#config.templates.showRepositoryButton
+				? resolveGitHubRepositoryUrl(state.activeProject?.workspaceRoot ?? null)
+				: null;
 			const activity = buildDiscordActivity({
 				state,
 				usage,
 				config: this.#config,
 				sessionStartMs: this.#sessionStartMs,
+				repositoryUrl,
 			});
 
 			if (!this.#client.isConnected) {

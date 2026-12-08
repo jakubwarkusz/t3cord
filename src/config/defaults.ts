@@ -41,6 +41,8 @@ export function createDefaultConfig(): T3CordConfig {
 			largeImageText: "T3 Code",
 			showProviderBadge: true,
 			showElapsedTime: true,
+			showRepositoryButton: false,
+			buttons: [],
 		},
 	};
 }

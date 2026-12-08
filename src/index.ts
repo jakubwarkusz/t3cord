@@ -38,6 +38,11 @@ export {
 export type { AutostartServiceStatus } from "./service/autostart.ts";
 export { T3CordRunner } from "./service/runner.ts";
 export type { RunnerOptions } from "./service/runner.ts";
+export {
+	clearGitRemoteCache,
+	normalizeGitHubRemoteUrl,
+	resolveGitHubRepositoryUrl,
+} from "./sources/git-remote.ts";
 export { isT3CodeRunning } from "./sources/t3-process.ts";
 export { getT3DatabasePath, readT3State, readT3StateFromDatabase } from "./sources/t3-state.ts";
 export {

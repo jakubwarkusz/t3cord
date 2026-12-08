@@ -9,6 +9,7 @@ import {
 	uninstallAutostartService,
 } from "../service/autostart.ts";
 import { T3CordRunner } from "../service/runner.ts";
+import { resolveGitHubRepositoryUrl } from "../sources/git-remote.ts";
 import { isT3CodeRunning } from "../sources/t3-process.ts";
 import { readT3State } from "../sources/t3-state.ts";
 import { readT3Usage } from "../sources/t3-usage.ts";
@@ -63,12 +64,16 @@ function handlePreview(configPath: string): void {
 
 	const nowMs = Date.now();
 	const usage = readT3Usage(config.t3UserDataDir, nowMs, nowMs);
+	const repositoryUrl = config.templates.showRepositoryButton
+		? resolveGitHubRepositoryUrl(state.activeProject?.workspaceRoot ?? null)
+		: null;
 	const activity = buildDiscordActivity({
 		state,
 		usage,
 		config,
 		sessionStartMs: nowMs,
 		nowMs,
+		repositoryUrl,
 	});
 
 	console.log(

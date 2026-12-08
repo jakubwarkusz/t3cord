@@ -112,4 +112,63 @@ describe("buildDiscordActivity", () => {
 		expect(formatUsd(1.5)).toBe("$1.50");
 		expect(clampDiscordText("a".repeat(200))).toHaveLength(128);
 	});
+
+	it("attaches repository and custom buttons respecting privacy and max 2 limit", () => {
+		const base = createDefaultConfig();
+		const activity = buildDiscordActivity({
+			config: {
+				...base,
+				templates: {
+					...base.templates,
+					showRepositoryButton: true,
+					buttons: [
+						{ label: "Website", url: "https://wrksz.dev" },
+						{ label: "Ignored third", url: "https://example.com" },
+					],
+				},
+			},
+			sessionStartMs: nowMs,
+			nowMs,
+			repositoryUrl: "https://github.com/jakubwarkusz/t3cord",
+			state: {
+				activeProject: {
+					id: "p1",
+					title: "t3cord",
+					workspaceRoot: "/Users/jakub/projekty/t3cord",
+				},
+				activeThread: null,
+				activity: "running",
+				runningAgents: 1,
+				waitingRequests: 0,
+				activeSubagents: 0,
+				lastActivityAt: nowMs,
+			},
+			usage: {
+				todayTokens: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					reasoning: 0,
+					total: 0,
+				},
+				todayCostUsd: 0,
+				sessionTokens: {
+					input: 0,
+					output: 0,
+					cacheRead: 0,
+					cacheWrite: 0,
+					reasoning: 0,
+					total: 0,
+				},
+				sessionCostUsd: 0,
+				sourceFile: null,
+			},
+		});
+
+		expect(activity?.buttons).toEqual([
+			{ label: "View repository", url: "https://github.com/jakubwarkusz/t3cord" },
+			{ label: "Website", url: "https://wrksz.dev" },
+		]);
+	});
 });

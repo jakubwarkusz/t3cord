@@ -1,3 +1,5 @@
+import type { DiscordActivityButton } from "./discord.ts";
+
 /** Rules controlling what workspace details may be published to Discord. */
 export type PrivacyConfig = {
 	/** Mask every project name regardless of allowlist or blocklist entries. */
@@ -36,6 +38,10 @@ export type TemplateConfig = {
 	readonly showProviderBadge: boolean;
 	/** Include an elapsed session timer in the activity payload. */
 	readonly showElapsedTime: boolean;
+	/** Automatically add a `View repository` button from `git remote origin` for visible projects. */
+	readonly showRepositoryButton: boolean;
+	/** Static Discord Rich Presence buttons (up to two total). */
+	readonly buttons: readonly DiscordActivityButton[];
 };
 
 /** Root configuration schema for `t3cord`. */
