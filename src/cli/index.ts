@@ -4,6 +4,8 @@ import { parseArgs } from "node:util";
 import { DEFAULT_CONFIG_PATH } from "../config/defaults.ts";
 import { loadConfig } from "../config/loader.ts";
 import { buildDiscordActivity } from "../presence/builder.ts";
+import { resolveProviderMeta } from "../presence/providers.ts";
+import { formatCompactNumber, formatUsd } from "../presence/template.ts";
 import {
 	getAutostartServiceStatus,
 	installAutostartService,
@@ -17,34 +19,46 @@ import { readT3Usage } from "../sources/t3-usage.ts";
 import type { T3CordConfig } from "../types/config.ts";
 import { runDoctor } from "./doctor.ts";
 import { runInitWizard } from "./init.ts";
+import { formatRow, renderBox, ui } from "./ui.ts";
 
-function printHelp(): void {
-	console.log(`t3cord: Discord Rich Presence for T3 Code
-
-Usage:
-  t3cord <command> [options]
-
-Commands:
-  start                 Run the Discord RPC daemon in the foreground
-  preview               Print the current computed Discord status without connecting
-  doctor                Check T3 Code database, usage cache, Discord IPC, and service health
-  init                  Interactive setup wizard (pass --yes to skip prompts)
-  service install       Install background autostart service (launchd / systemd / Task Scheduler)
-  service uninstall     Remove background autostart service
-  service status        Show background autostart service status and recent logs
-
-Options:
-  --config <path>       Path to config file (default: ${DEFAULT_CONFIG_PATH})
-  --client-id <id>      Discord Application Client ID (for init / start)
-  --yes, -y             Skip interactive prompts in init
-  --help, -h            Show this help message`);
+function formatHelpRow(name: string, desc: string): string {
+	return `  ${ui.cyan(name.padEnd(22, " "))} ${ui.dim(desc)}`;
 }
 
-function handlePreview(configPath: string): void {
+function printHelp(): void {
+	console.log(
+		[
+			"",
+			`${ui.bold("t3cord")} ${ui.dim("Discord Rich Presence for T3 Code")}`,
+			"",
+			ui.bold("Usage"),
+			`  t3cord ${ui.cyan("<command>")} ${ui.dim("[options]")}`,
+			"",
+			ui.bold("Commands"),
+			formatHelpRow("start", "Run the Discord RPC daemon in the foreground"),
+			formatHelpRow("preview", "Preview the current Discord Rich Presence card"),
+			formatHelpRow("doctor", "Check T3 Code DB, usage cache, Discord IPC, and service"),
+			formatHelpRow("init", "Interactive setup wizard (pass --yes to skip prompts)"),
+			formatHelpRow("service install", "Install background autostart service"),
+			formatHelpRow("service uninstall", "Remove background autostart service"),
+			formatHelpRow("service status", "Show background autostart status and recent logs"),
+			"",
+			ui.bold("Options"),
+			formatHelpRow("--config <path>", `Config path (default: ${DEFAULT_CONFIG_PATH})`),
+			formatHelpRow("--client-id <id>", "Override Discord Application Client ID"),
+			formatHelpRow("--json", "Output raw JSON (for preview)"),
+			formatHelpRow("--yes, -y", "Skip interactive prompts in init"),
+			formatHelpRow("--help, -h", "Show this help message"),
+			"",
+		].join("\n"),
+	);
+}
+
+function handlePreview(configPath: string, asJson: boolean): void {
 	const config = loadConfig(configPath);
 	const state = readT3State(config.t3UserDataDir);
 	if (!state) {
-		console.error(`Could not find T3 Code database in ${config.t3UserDataDir}`);
+		console.error(ui.fail(`Could not find T3 Code database in ${config.t3UserDataDir}`));
 		process.exitCode = 1;
 		return;
 	}
@@ -62,19 +76,66 @@ function handlePreview(configPath: string): void {
 		nowMs,
 		repositoryUrl,
 	});
+	const t3Running = isT3CodeRunning();
 
+	if (asJson) {
+		console.log(
+			JSON.stringify(
+				{
+					t3ProcessRunning: t3Running,
+					state,
+					usage,
+					discordActivity: activity,
+				},
+				null,
+				2,
+			),
+		);
+		return;
+	}
+
+	const statusBadge =
+		state.activity === "running"
+			? ui.green("● running")
+			: state.activity === "waiting"
+				? ui.yellow("● waiting")
+				: ui.dim("○ idle");
+
+	const providerMeta = resolveProviderMeta(state.activeThread?.provider ?? null);
+
+	console.log("");
+	if (activity) {
+		const cardLines: string[] = [
+			`${ui.bold("T3 Code")}  ${statusBadge}`,
+			...(activity.details ? [activity.details] : []),
+			...(activity.state ? [ui.dim(activity.state)] : []),
+		];
+		if (activity.buttons && activity.buttons.length > 0) {
+			cardLines.push("", activity.buttons.map((b) => ui.cyan(`[ ${b.label} ]`)).join("  "));
+		}
+		console.log(renderBox("Discord Presence", cardLines));
+	} else {
+		console.log(renderBox("Discord Presence", [ui.dim("Hidden (idle timeout exceeded)")]));
+	}
+
+	console.log("");
+	console.log(formatRow("Project", state.activeProject?.title ?? ui.dim("none")));
 	console.log(
-		JSON.stringify(
-			{
-				t3ProcessRunning: isT3CodeRunning(),
-				state,
-				usage,
-				discordActivity: activity,
-			},
-			null,
-			2,
+		formatRow(
+			"Model",
+			state.activeThread?.model
+				? `${state.activeThread.model} ${ui.dim(`(${providerMeta?.label ?? state.activeThread.provider})`)}`
+				: ui.dim("none"),
 		),
 	);
+	console.log(
+		formatRow(
+			"Today",
+			`${formatCompactNumber(usage.todayTokens.total)} tok ${ui.dim(`(${formatUsd(usage.todayCostUsd)})`)}`,
+		),
+	);
+	console.log(formatRow("T3 Code", t3Running ? ui.green("running") : ui.yellow("not detected")));
+	console.log("");
 }
 
 async function handleStart(
@@ -89,12 +150,12 @@ async function handleStart(
 	const runner = new T3CordRunner({
 		config,
 		onLog: (message) => {
-			console.log(`[t3cord] ${message}`);
+			console.log(`${ui.dim("[t3cord]")} ${message}`);
 		},
 	});
 
 	const shutdown = (): void => {
-		console.log("[t3cord] Shutting down...");
+		console.log(`${ui.dim("[t3cord]")} Shutting down...`);
 		runner.stop();
 		process.exit(0);
 	};
@@ -113,6 +174,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 		options: {
 			config: { type: "string" },
 			"client-id": { type: "string" },
+			json: { type: "boolean" },
 			yes: { type: "boolean", short: "y" },
 			help: { type: "boolean", short: "h" },
 		},
@@ -138,7 +200,7 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 	}
 
 	if (command === "preview") {
-		handlePreview(configPath);
+		handlePreview(configPath, Boolean(values.json));
 		return;
 	}
 
@@ -159,37 +221,45 @@ export async function runCli(argv: readonly string[] = process.argv.slice(2)): P
 		if (subcommand === "install") {
 			const cliPath = fileURLToPath(import.meta.url);
 			const installed = installAutostartService(process.execPath, cliPath, configPath);
-			console.log(`Installed autostart service: ${installed}`);
+			console.log(ui.ok(`Installed autostart service: ${ui.cyan(installed)}`));
 			return;
 		}
 		if (subcommand === "uninstall") {
 			const removed = uninstallAutostartService();
-			console.log(`Removed autostart service: ${removed}`);
+			console.log(ui.ok(`Removed autostart service: ${ui.dim(removed)}`));
 			return;
 		}
 		if (subcommand === "status") {
 			const status = getAutostartServiceStatus();
+			console.log(`\n${ui.bold("t3cord")} ${ui.dim("service")}\n`);
 			console.log(
-				status.running
-					? `Running (PID ${status.pid ?? "unknown"})`
-					: status.installed
-						? "Installed (stopped)"
-						: "Not installed",
+				formatRow(
+					"Status",
+					status.running
+						? ui.green(`● running (PID ${status.pid ?? "unknown"})`)
+						: status.installed
+							? ui.yellow("○ installed (stopped)")
+							: ui.dim("○ not installed"),
+				),
 			);
 			if (status.servicePath) {
-				console.log(`Service: ${status.servicePath}`);
+				console.log(formatRow("Service", ui.dim(status.servicePath)));
 			}
-			for (const line of status.recentLogs) {
-				console.log(line);
+			if (status.recentLogs.length > 0) {
+				console.log(`\n  ${ui.dim("Recent logs")}`);
+				for (const line of status.recentLogs) {
+					console.log(`  ${ui.dim(line)}`);
+				}
 			}
+			console.log("");
 			return;
 		}
-		console.error(`Unknown service action: ${subcommand ?? "(missing)"}`);
+		console.error(ui.fail(`Unknown service action: ${subcommand ?? "(missing)"}`));
 		process.exitCode = 1;
 		return;
 	}
 
-	console.error(`Unknown command: ${command}`);
+	console.error(ui.fail(`Unknown command: ${command}`));
 	printHelp();
 	process.exitCode = 1;
 }
@@ -208,7 +278,7 @@ function isDirectExecution(): boolean {
 if (isDirectExecution()) {
 	runCli().catch((error: unknown) => {
 		const message = error instanceof Error ? error.message : String(error);
-		console.error(`[t3cord] ${message}`);
+		console.error(ui.fail(message));
 		process.exit(1);
 	});
 }

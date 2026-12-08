@@ -5,6 +5,7 @@ import { getAutostartServiceStatus } from "../service/autostart.ts";
 import { isT3CodeRunning } from "../sources/t3-process.ts";
 import { getT3DatabasePath, readT3State } from "../sources/t3-state.ts";
 import { findLatestUsageCacheFile } from "../sources/t3-usage.ts";
+import { ui } from "./ui.ts";
 
 type CheckLevel = "ok" | "warn" | "fail";
 
@@ -26,7 +27,7 @@ function findExistingDiscordSocket(): string | null {
 	return null;
 }
 
-/** Runs local environment diagnostics for `t3cord` and prints a concise report. */
+/** Runs local environment diagnostics for `t3cord` and prints a styled report. */
 export function runDoctor(configPath: string): boolean {
 	const config = loadConfig(configPath);
 	const checks: DoctorCheck[] = [];
@@ -49,7 +50,7 @@ export function runDoctor(configPath: string): boolean {
 		level: state ? "ok" : "fail",
 		label: "T3 Code DB",
 		detail: state
-			? `${dbPath} (activity: ${state.activity}, running: ${state.runningAgents})`
+			? `${dbPath} (${state.activity}, ${state.runningAgents} running)`
 			: `Not found at ${dbPath}`,
 	});
 
@@ -81,7 +82,7 @@ export function runDoctor(configPath: string): boolean {
 	const service = getAutostartServiceStatus();
 	checks.push({
 		level: service.running ? "ok" : "warn",
-		label: "Autostart service",
+		label: "Autostart",
 		detail: service.running
 			? `Running (PID ${service.pid ?? "unknown"})`
 			: service.installed
@@ -89,10 +90,38 @@ export function runDoctor(configPath: string): boolean {
 				: "Not installed",
 	});
 
+	console.log(`\n${ui.bold("t3cord")} ${ui.dim("doctor")}\n`);
+
 	for (const check of checks) {
-		const tag = check.level === "ok" ? "[ok]  " : check.level === "warn" ? "[warn]" : "[fail]";
-		console.log(`${tag} ${check.label}: ${check.detail}`);
+		const icon =
+			check.level === "ok"
+				? ui.green("✓")
+				: check.level === "warn"
+					? ui.yellow("!")
+					: ui.red("×");
+		const label = check.label.padEnd(16, " ");
+		const detail =
+			check.level === "fail"
+				? ui.red(check.detail)
+				: check.level === "warn"
+					? ui.yellow(check.detail)
+					: ui.dim(check.detail);
+		console.log(`  ${icon} ${label} ${detail}`);
 	}
 
-	return checks.every((check) => check.level !== "fail");
+	const failures = checks.filter((check) => check.level === "fail").length;
+	const warnings = checks.filter((check) => check.level === "warn").length;
+	console.log("");
+
+	if (failures > 0) {
+		console.log(ui.fail(`${failures} failed, ${warnings} warnings\n`));
+		return false;
+	}
+	if (warnings > 0) {
+		console.log(ui.warn(`Ready with ${warnings} warning${warnings === 1 ? "" : "s"}\n`));
+		return true;
+	}
+
+	console.log(ui.ok("All checks passed\n"));
+	return true;
 }
