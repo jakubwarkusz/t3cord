@@ -35,8 +35,8 @@
 		"test:watch": "vitest",
 		"lint": "oxlint --config ./oxlint.config.ts --deny-warnings --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts",
 		"lint:fix": "oxlint --config ./oxlint.config.ts --deny-warnings --fix --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts",
-		"format": "oxfmt --config ./oxfmt.config.ts --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts lefthook.yaml pnpm-workspace.yaml package.json tsconfig.json .github/workflows/ci.yaml",
-		"format:check": "oxfmt --config ./oxfmt.config.ts --check --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts lefthook.yaml pnpm-workspace.yaml package.json tsconfig.json .github/workflows/ci.yaml",
+		"format": "oxfmt --config ./oxfmt.config.ts --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts lefthook.yaml pnpm-workspace.yaml package.json tsconfig.json README.md .github/workflows/ci.yaml",
+		"format:check": "oxfmt --config ./oxfmt.config.ts --check --no-error-on-unmatched-pattern src oxlint.config.ts oxfmt.config.ts tsdown.config.ts vitest.config.ts lefthook.yaml pnpm-workspace.yaml package.json tsconfig.json README.md .github/workflows/ci.yaml",
 		"audit:high": "pnpm audit --audit-level high",
 		"verify": "pnpm format:check && pnpm lint && pnpm type-check && pnpm test && pnpm build",
 		"prepare": "[ \"$CI\" = \"true\" ] || lefthook install"

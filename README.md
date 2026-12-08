@@ -18,12 +18,19 @@ pnpm build
 
 ## Quick start
 
-Create a Discord application in the [Discord Developer Portal](https://discord.com/developers/applications) (for example named `T3 Code`), copy its **Application ID**, and initialize your config:
+`t3cord` ships with a default Discord application ID and art assets, so you can run it immediately:
 
 ```sh
-node dist/cli.js init --client-id <YOUR_CLIENT_ID>
 node dist/cli.js preview
 node dist/cli.js start
+```
+
+To customize templates, privacy rules, or use your own Discord Application ID:
+
+```sh
+node dist/cli.js init
+# or with a custom Discord app:
+node dist/cli.js init --client-id <YOUR_CLIENT_ID>
 ```
 
 To run `t3cord` in the background on login (`launchd` on macOS, `systemd --user` on Linux):

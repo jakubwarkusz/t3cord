@@ -2,6 +2,7 @@ export {
 	createDefaultConfig,
 	DEFAULT_CONFIG_DIR,
 	DEFAULT_CONFIG_PATH,
+	DEFAULT_DISCORD_CLIENT_ID,
 	DEFAULT_T3_USER_DATA_DIR,
 } from "./config/defaults.ts";
 export { loadConfig, mergeConfig, saveConfig } from "./config/loader.ts";
