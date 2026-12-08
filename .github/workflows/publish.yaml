@@ -42,14 +42,14 @@ jobs:
             - name: Update npm
               run: npm install -g npm@latest
 
-            - name: Publish to npm
+            - name: Stage on npm
               run: |
                   VERSION="${GITHUB_REF_NAME#v}"
                   PRERELEASE="${VERSION#*-}"
                   if [ "$VERSION" != "$PRERELEASE" ]; then
-                    npm publish --access public --provenance --tag "${PRERELEASE%%.*}"
+                    npm stage publish --access public --tag "${PRERELEASE%%.*}"
                   else
-                    npm publish --access public --provenance
+                    npm stage publish --access public
                   fi
 
             - name: GitHub release
