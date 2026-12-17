@@ -15,6 +15,16 @@
 brew install jakubwarkusz/tap/t3cord
 ```
 
+### npm / npx
+
+Downloads and caches the native Go binary on first run (requires Node 18+):
+
+```sh
+npx t3cord start
+# or install globally:
+pnpm add -g t3cord
+```
+
 ### Go
 
 ```sh

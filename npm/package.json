@@ -1,0 +1,35 @@
+{
+    "name": "t3cord",
+    "version": "0.0.0",
+    "description": "Lightweight native Discord Rich Presence daemon and CLI for T3 Code",
+    "keywords": [
+        "ai-agents",
+        "cli",
+        "discord",
+        "discord-rpc",
+        "rich-presence",
+        "t3-code"
+    ],
+    "license": "MIT",
+    "author": "Jakub Warkusz",
+    "homepage": "https://github.com/jakubwarkusz/t3cord#readme",
+    "bugs": {
+        "url": "https://github.com/jakubwarkusz/t3cord/issues"
+    },
+    "repository": {
+        "type": "git",
+        "url": "git+https://github.com/jakubwarkusz/t3cord.git"
+    },
+    "type": "module",
+    "bin": {
+        "t3cord": "bin/t3cord.js"
+    },
+    "files": [
+        "bin",
+        "README.md",
+        "LICENSE"
+    ],
+    "engines": {
+        "node": ">=18.0.0"
+    }
+}
