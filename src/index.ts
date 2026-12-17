@@ -40,6 +40,8 @@ export {
 export type { AutostartServiceStatus } from "./service/autostart.ts";
 export { T3CordRunner } from "./service/runner.ts";
 export type { RunnerOptions } from "./service/runner.ts";
+export { SessionTracker } from "./service/session.ts";
+export type { SessionTrackerOptions } from "./service/session.ts";
 export {
 	clearGitRemoteCache,
 	normalizeGitHubRemoteUrl,

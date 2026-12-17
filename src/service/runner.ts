@@ -9,6 +9,7 @@ import { readT3Usage } from "../sources/t3-usage.ts";
 import type { T3CordConfig } from "../types/config.ts";
 import type { DiscordActivity } from "../types/discord.ts";
 import type { T3StateSnapshot } from "../types/t3.ts";
+import { SessionTracker } from "./session.ts";
 
 const PROCESS_CHECK_TTL_MS = 20_000;
 
@@ -28,7 +29,7 @@ export class T3CordRunner {
 	readonly #onLog: ((message: string) => void) | undefined;
 	readonly #onActivity: ((activity: DiscordActivity | null) => void) | undefined;
 	readonly #client: DiscordIpcClient;
-	readonly #sessionStartMs: number;
+	readonly #session: SessionTracker;
 	#timer: NodeJS.Timeout | null = null;
 	#debounceTimer: NodeJS.Timeout | null = null;
 	#watcher: FSWatcher | null = null;
@@ -42,7 +43,9 @@ export class T3CordRunner {
 		this.#config = options.config;
 		this.#onLog = options.onLog;
 		this.#onActivity = options.onActivity;
-		this.#sessionStartMs = Date.now();
+		this.#session = new SessionTracker({
+			pollIntervalMs: options.config.pollIntervalMs,
+		});
 		this.#client = new DiscordIpcClient({
 			clientId: options.config.clientId,
 			onLog: options.onLog,
@@ -170,7 +173,13 @@ export class T3CordRunner {
 		this.#syncInFlight = true;
 		try {
 			const nowMs = Date.now();
+			const slept = this.#session.tick(nowMs);
+			if (slept) {
+				this.#lastProcessCheckAt = 0;
+			}
+
 			if (!this.#isT3Active(nowMs)) {
+				this.#session.setActive(false, nowMs);
 				this.#client.clearActivity();
 				this.#onActivity?.(null);
 				return;
@@ -178,12 +187,14 @@ export class T3CordRunner {
 
 			const state = this.#readState();
 			if (!state) {
+				this.#session.setActive(false, nowMs);
 				this.#client.clearActivity();
 				this.#onActivity?.(null);
 				return;
 			}
 
-			const usage = readT3Usage(this.#config.t3UserDataDir, this.#sessionStartMs, nowMs);
+			const sessionStartMs = this.#session.getSessionStartMs(nowMs);
+			const usage = readT3Usage(this.#config.t3UserDataDir, sessionStartMs, nowMs);
 			const repositoryUrl = this.#config.templates.showRepositoryButton
 				? resolveGitHubRepositoryUrl(state.activeProject?.workspaceRoot ?? null)
 				: null;
@@ -191,9 +202,12 @@ export class T3CordRunner {
 				state,
 				usage,
 				config: this.#config,
-				sessionStartMs: this.#sessionStartMs,
+				sessionStartMs,
 				repositoryUrl,
+				nowMs,
 			});
+
+			this.#session.setActive(activity !== null, nowMs);
 
 			if (!this.#client.isConnected) {
 				const connected = await this.#client.connect();
