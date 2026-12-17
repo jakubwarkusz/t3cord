@@ -18,20 +18,38 @@ const regexMatchTimeout = 50 * time.Millisecond
 func matchesPattern(value, pattern string, failClosed bool) bool {
 	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") && len(pattern) > 2 {
 		expr := pattern[1 : len(pattern)-1]
-		if re, err := regexp.Compile("(?i)" + expr); err == nil {
-			return re.MatchString(value)
-		}
+		const opts regexp2.RegexOptions = regexp2.ECMAScript | regexp2.Unicode | regexp2.IgnoreCase
 
-		re2, err := regexp2.Compile(foldNonASCII(expr), regexp2.ECMAScript|regexp2.Unicode|regexp2.IgnoreCase)
+		re, err := regexp2.Compile(expr, opts)
 		if err != nil {
 			return failClosed
 		}
-		re2.MatchTimeout = regexMatchTimeout
-		matched, matchErr := re2.MatchString(foldNonASCII(value))
+		re.MatchTimeout = regexMatchTimeout
+
+		matched, matchErr := re.MatchString(value)
 		if matchErr != nil {
 			return failClosed
 		}
-		return matched
+		if matched {
+			return true
+		}
+
+		foldedExpr := foldNonASCII(expr)
+		foldedValue := foldNonASCII(value)
+		if foldedExpr == expr && foldedValue == value {
+			return false
+		}
+
+		reFolded, foldErr := regexp2.Compile(foldedExpr, opts)
+		if foldErr != nil {
+			return failClosed
+		}
+		reFolded.MatchTimeout = regexMatchTimeout
+		foldedMatched, foldMatchErr := reFolded.MatchString(foldedValue)
+		if foldMatchErr != nil {
+			return failClosed
+		}
+		return foldedMatched
 	}
 
 	if strings.Contains(pattern, "*") {

@@ -109,4 +109,21 @@ func TestPrivacyRules(t *testing.T) {
 	if !presence.IsProjectHidden(greekProj, greekLookaheadCfg) {
 		t.Fatalf("expected Greek Σ/ς case folding with lookahead to hide project")
 	}
+
+	greekEscapedCfg := base
+	greekEscapedCfg.HiddenProjects = []string{`/\u03c2/`}
+	if !presence.IsProjectHidden(greekProj, greekEscapedCfg) {
+		t.Fatalf("expected escaped Greek final sigma regex to hide project")
+	}
+
+	nbspProj := &sources.ProjectInfo{
+		ID:            "p4",
+		Title:         "secret\u00a0client",
+		WorkspaceRoot: "/Users/jakub/work/secret\u00a0client",
+	}
+	nbspCfg := base
+	nbspCfg.HiddenProjects = []string{`/secret\sclient/`}
+	if !presence.IsProjectHidden(nbspProj, nbspCfg) {
+		t.Fatalf("expected ECMAScript whitespace class to match NBSP")
+	}
 }
