@@ -60,7 +60,7 @@ func LoadPreviewData(ctx context.Context, cfg config.Config) PreviewData {
 	}
 
 	var usageReader sources.UsageReader
-	usage := usageReader.Read(cfg.T3UserDataDir, sessionStartMs, nowMs)
+	usage := usageReader.Read(ctx, cfg.T3UserDataDir, sessionStartMs, nowMs)
 
 	repoURL := ""
 	if state.ActiveProject != nil {
