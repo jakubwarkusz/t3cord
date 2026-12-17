@@ -100,3 +100,29 @@ func TestSessionTrackerSetPollIntervalPreservesSession(t *testing.T) {
 		t.Fatalf("SessionStartMs(later) = %d, want %d", got, start)
 	}
 }
+
+func TestSessionTrackerFasterPollingPreservesSession(t *testing.T) {
+	t.Parallel()
+
+	const start int64 = 1_700_000_000_000
+	tracker := service.NewSessionTracker(120_000, start)
+	tracker.SetActive(true, start)
+
+	// Evaluate the normal 120s gap under the old threshold, then switch to 5s polling.
+	afterOldInterval := start + 120_000
+	if tracker.Tick(afterOldInterval) {
+		t.Fatalf("Tick(120s under 120s poll) = true, want false")
+	}
+	tracker.SetPollInterval(5_000)
+
+	if got := tracker.SessionStartMs(afterOldInterval); got != start {
+		t.Fatalf("SessionStartMs(after transition) = %d, want %d", got, start)
+	}
+	nextTick := afterOldInterval + 5_000
+	if tracker.Tick(nextTick) {
+		t.Fatalf("Tick(5s under 5s poll) = true, want false")
+	}
+	if got := tracker.SessionStartMs(nextTick); got != start {
+		t.Fatalf("SessionStartMs(nextTick) = %d, want %d", got, start)
+	}
+}

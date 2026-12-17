@@ -55,23 +55,25 @@ func TestReloadConfigIgnoresTruncatedFileAndPreservesPrivacy(t *testing.T) {
 	}
 }
 
-func TestDaemonPIDFileHelpers(t *testing.T) {
+func TestDaemonIdentityFileHelpers(t *testing.T) {
 	t.Parallel()
 
 	pidPath := filepath.Join(t.TempDir(), "t3cord.pid")
-	writeDaemonPID(pidPath, 4242)
-	if got := readDaemonPID(pidPath); got != 4242 {
-		t.Fatalf("readDaemonPID() = %d, want 4242", got)
+	owner := daemonIdentity{PID: 4242, CreationTime: 133_500_000_000_000_000}
+	writeDaemonIdentity(pidPath, owner)
+	if got := readDaemonIdentity(pidPath); got != owner {
+		t.Fatalf("readDaemonIdentity() = %+v, want %+v", got, owner)
 	}
 
-	// Removing with a different PID must not delete a newer daemon's PID file.
-	removeDaemonPID(pidPath, 9999)
-	if got := readDaemonPID(pidPath); got != 4242 {
-		t.Fatalf("PID file removed by non-owner; got %d, want 4242", got)
+	// Removing with a different PID or different creation time must not delete a newer daemon's record.
+	removeDaemonIdentity(pidPath, daemonIdentity{PID: 9999, CreationTime: owner.CreationTime})
+	removeDaemonIdentity(pidPath, daemonIdentity{PID: owner.PID, CreationTime: owner.CreationTime + 1})
+	if got := readDaemonIdentity(pidPath); got != owner {
+		t.Fatalf("PID file removed by non-owner; got %+v, want %+v", got, owner)
 	}
 
-	removeDaemonPID(pidPath, 4242)
-	if got := readDaemonPID(pidPath); got != 0 {
-		t.Fatalf("PID file still present after owner removal; got %d", got)
+	removeDaemonIdentity(pidPath, owner)
+	if got := readDaemonIdentity(pidPath); got.PID != 0 {
+		t.Fatalf("PID file still present after owner removal; got %+v", got)
 	}
 }

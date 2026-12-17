@@ -25,6 +25,7 @@ type parsedArgs struct {
 	clientID   string
 	asJSON     bool
 	yes        bool
+	daemon     bool
 	showHelp   bool
 	showVer    bool
 }
@@ -46,6 +47,8 @@ func parseCLIArgs(args []string) (parsedArgs, error) {
 			parsed.asJSON = true
 		case arg == "--yes" || arg == "-y":
 			parsed.yes = true
+		case arg == "--daemon":
+			parsed.daemon = true
 		case arg == "--config":
 			if i+1 >= len(args) {
 				return parsed, errors.New("--config requires a path value")
@@ -125,7 +128,7 @@ func Run(ctx context.Context, args []string, version string) int {
 		return 0
 
 	case "start":
-		if err := handleStart(ctx, ui, version, parsed.configPath, parsed.clientID); err != nil {
+		if err := handleStart(ctx, ui, version, parsed.configPath, parsed.clientID, parsed.daemon); err != nil {
 			fmt.Fprintln(os.Stderr, ui.fail(err.Error()))
 			return 1
 		}
@@ -319,7 +322,7 @@ func handlePreview(ctx context.Context, ui styler, configPath string, asJSON boo
 	return nil
 }
 
-func handleStart(ctx context.Context, ui styler, version, configPath, clientIDOverride string) error {
+func handleStart(ctx context.Context, ui styler, version, configPath, clientIDOverride string, managedDaemon bool) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
 		return err
@@ -329,7 +332,7 @@ func handleStart(ctx context.Context, ui styler, version, configPath, clientIDOv
 	}
 
 	var dashboard *startDashboard
-	if isTerminal(os.Stdout) {
+	if !managedDaemon && isTerminal(os.Stdout) {
 		dashboard = newStartDashboard(ui, os.Stdout, configPath, cfg.PollIntervalMs)
 		dashboard.render()
 	} else {
@@ -340,6 +343,7 @@ func handleStart(ctx context.Context, ui styler, version, configPath, clientIDOv
 		Config:           cfg,
 		ConfigPath:       configPath,
 		ClientIDOverride: clientIDOverride,
+		ManagedDaemon:    managedDaemon,
 		OnLog: func(message string) {
 			if dashboard != nil {
 				dashboard.setLog(message)

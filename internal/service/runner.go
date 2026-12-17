@@ -28,6 +28,7 @@ type RunnerOptions struct {
 	Config           config.Config
 	ConfigPath       string
 	ClientIDOverride string
+	ManagedDaemon    bool
 	OnLog            func(message string)
 	OnActivity       func(activity *discord.Activity)
 }
@@ -37,6 +38,7 @@ type Runner struct {
 	cfg              config.Config
 	configPath       string
 	clientIDOverride string
+	managedDaemon    bool
 	configMtimeNs    int64
 	configSize       int64
 	onLog            func(string)
@@ -65,6 +67,7 @@ func NewRunner(opts RunnerOptions) *Runner {
 		cfg:              opts.Config,
 		configPath:       opts.ConfigPath,
 		clientIDOverride: opts.ClientIDOverride,
+		managedDaemon:    opts.ManagedDaemon,
 		configMtimeNs:    cfgMtime,
 		configSize:       cfgSize,
 		onLog:            opts.OnLog,
@@ -85,10 +88,14 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	defer r.cleanup()
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" && r.managedDaemon {
 		pidPath := WindowsPIDPath(os.Getenv)
-		writeDaemonPID(pidPath, os.Getpid())
-		defer removeDaemonPID(pidPath, os.Getpid())
+		own := daemonIdentity{
+			PID:          os.Getpid(),
+			CreationTime: currentWindowsProcessCreationTime(),
+		}
+		writeDaemonIdentity(pidPath, own)
+		defer removeDaemonIdentity(pidPath, own)
 	}
 
 	r.syncOnce(ctx)
@@ -318,12 +325,14 @@ func (r *Runner) reloadConfigIfChanged() {
 }
 
 func (r *Runner) syncOnce(ctx context.Context) {
-	r.reloadConfigIfChanged()
-
 	nowMs := time.Now().UnixMilli()
+	// Evaluate the just-completed gap under the previous polling schedule before applying
+	// any reloaded pollIntervalMs so shortening the interval does not falsely reset the session.
 	if slept := r.session.Tick(nowMs); slept {
 		r.lastProcAt = 0
 	}
+
+	r.reloadConfigIfChanged()
 
 	if !r.isT3Active(ctx, nowMs) {
 		r.session.SetActive(false, nowMs)

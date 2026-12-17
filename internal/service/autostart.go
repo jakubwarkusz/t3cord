@@ -75,39 +75,54 @@ func WindowsPIDPath(getenv func(string) string) string {
 	return filepath.Join(filepath.Dir(launcher), "t3cord.pid")
 }
 
-func writeDaemonPID(pidPath string, pid int) {
-	if pidPath == "" || pid <= 0 {
+type daemonIdentity struct {
+	PID          int
+	CreationTime int64
+}
+
+func writeDaemonIdentity(pidPath string, id daemonIdentity) {
+	if pidPath == "" || id.PID <= 0 || id.CreationTime <= 0 {
 		return
 	}
 	if err := os.MkdirAll(filepath.Dir(pidPath), 0o750); err != nil {
 		return
 	}
-	if err := os.WriteFile(pidPath, []byte(strconv.Itoa(pid)+"\n"), 0o600); err != nil {
+	payload := fmt.Sprintf("%d:%d\n", id.PID, id.CreationTime)
+	if err := os.WriteFile(pidPath, []byte(payload), 0o600); err != nil {
 		return
 	}
 }
 
-func readDaemonPID(pidPath string) int {
+func readDaemonIdentity(pidPath string) daemonIdentity {
 	if pidPath == "" {
-		return 0
+		return daemonIdentity{}
 	}
 	raw, err := os.ReadFile(pidPath) //nolint:gosec // managed PID file path
 	if err != nil {
-		return 0
+		return daemonIdentity{}
 	}
-	pid, err := strconv.Atoi(strings.TrimSpace(string(raw)))
+	pidStr, ctStr, ok := strings.Cut(strings.TrimSpace(string(raw)), ":")
+	if !ok {
+		return daemonIdentity{}
+	}
+	pid, err := strconv.Atoi(pidStr)
 	if err != nil || pid <= 0 {
-		return 0
+		return daemonIdentity{}
 	}
-	return pid
+	ct, err := strconv.ParseInt(ctStr, 10, 64)
+	if err != nil || ct <= 0 {
+		return daemonIdentity{}
+	}
+	return daemonIdentity{PID: pid, CreationTime: ct}
 }
 
-func removeDaemonPID(pidPath string, ownPID int) {
+func removeDaemonIdentity(pidPath string, own daemonIdentity) {
 	if pidPath == "" {
 		return
 	}
-	if ownPID > 0 {
-		if current := readDaemonPID(pidPath); current != 0 && current != ownPID {
+	if own.PID > 0 {
+		current := readDaemonIdentity(pidPath)
+		if current.PID != 0 && current != own {
 			return
 		}
 	}
@@ -116,26 +131,14 @@ func removeDaemonPID(pidPath string, ownPID int) {
 	}
 }
 
-func stopWindowsDaemon(ctx context.Context, pidPath string) {
-	pid := readDaemonPID(pidPath)
-	if pid > 0 {
-		runQuiet(ctx, "taskkill", "/PID", strconv.Itoa(pid), "/T", "/F")
-		if err := os.Remove(pidPath); err != nil {
-			return
-		}
+func stopWindowsDaemon(pidPath string) {
+	id := readDaemonIdentity(pidPath)
+	if id.PID > 0 && id.CreationTime > 0 {
+		stopWindowsDaemonByIdentity(id)
 	}
-}
-
-func isWindowsPIDRunning(ctx context.Context, pid int) bool {
-	if pid <= 0 {
-		return false
+	if err := os.Remove(pidPath); err != nil {
+		return
 	}
-	filter := fmt.Sprintf("PID eq %d", pid)
-	out, err := exec.CommandContext(ctx, "tasklist", "/FI", filter, "/NH").Output() //nolint:gosec // numeric PID filter
-	if err != nil {
-		return false
-	}
-	return strings.Contains(string(out), strconv.Itoa(pid))
 }
 
 // RenderLaunchdPlist renders a macOS launchd plist that runs the native t3cord binary directly.
@@ -189,7 +192,7 @@ func escapeVBSArg(value string) string {
 
 // RenderWindowsLauncherVBS renders a Windows VBScript launcher that starts t3cord without a console window.
 func RenderWindowsLauncherVBS(binaryPath, configPath string) string {
-	command := fmt.Sprintf(`""%s"" start --config ""%s""`, escapeVBSArg(binaryPath), escapeVBSArg(configPath))
+	command := fmt.Sprintf(`""%s"" start --daemon --config ""%s""`, escapeVBSArg(binaryPath), escapeVBSArg(configPath))
 	return "Set shell = CreateObject(\"WScript.Shell\")\r\nshell.Run \"" + command + "\", 0, False\r\n"
 }
 
@@ -251,7 +254,7 @@ func InstallAutostart(ctx context.Context, binaryPath, configPath string) (strin
 		}
 		// Stop any previous managed daemon so restarting leaves a single instance with the latest config.
 		runQuiet(ctx, "schtasks", "/End", "/TN", windowsTaskName)
-		stopWindowsDaemon(ctx, pidPath)
+		stopWindowsDaemon(pidPath)
 		taskCmd := fmt.Sprintf(`wscript.exe "%s"`, launcherPath)
 		if err := exec.CommandContext(ctx, "schtasks", "/Create", "/F", "/SC", "ONLOGON", "/TN", windowsTaskName, "/TR", taskCmd).Run(); err != nil { //nolint:gosec // managed launcher path
 			return "", fmt.Errorf("schtasks create: %w", err)
@@ -293,7 +296,7 @@ func UninstallAutostart(ctx context.Context) (string, error) {
 		launcherPath := WindowsLauncherPath(os.Getenv)
 		pidPath := WindowsPIDPath(os.Getenv)
 		runQuiet(ctx, "schtasks", "/End", "/TN", windowsTaskName)
-		stopWindowsDaemon(ctx, pidPath)
+		stopWindowsDaemon(pidPath)
 		runQuiet(ctx, "schtasks", "/Delete", "/F", "/TN", windowsTaskName)
 		if _, err := os.Stat(launcherPath); err == nil {
 			if err := os.Remove(launcherPath); err != nil {
@@ -383,11 +386,12 @@ func QueryAutostartStatus(ctx context.Context) AutostartStatus {
 		_, statErr := os.Stat(launcherPath)
 		installed := statErr == nil
 		running := false
-		pid := readDaemonPID(pidPath)
-		if pid > 0 && isWindowsPIDRunning(cmdCtx, pid) {
+		id := readDaemonIdentity(pidPath)
+		pid := 0
+		if isWindowsDaemonRunning(id) {
 			running = true
+			pid = id.PID
 		} else {
-			pid = 0
 			if out, err := exec.CommandContext(cmdCtx, "schtasks", "/Query", "/TN", windowsTaskName, "/FO", "LIST").Output(); err == nil {
 				running = windowsStatusRe.Match(out)
 			}

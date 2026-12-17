@@ -162,13 +162,14 @@ func Load(path string) (Config, error) {
 	return Parse(data)
 }
 
-// Save writes cfg as formatted JSON to path atomically, creating parent directories when needed.
+// Save writes cfg as formatted JSON to path atomically, preserving symlinks and creating parent directories when needed.
 func Save(cfg Config, path string) error {
 	if path == "" {
 		path = DefaultConfigPath()
 	}
 
-	dir := filepath.Dir(path)
+	targetPath := resolveSaveTarget(path)
+	dir := filepath.Dir(targetPath)
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
@@ -214,11 +215,28 @@ func Save(cfg Config, path string) error {
 		cleanupTmp()
 		return fmt.Errorf("close temp config %q: %w", tmpPath, err)
 	}
-	if err := os.Rename(tmpPath, path); err != nil {
+	if err := os.Rename(tmpPath, targetPath); err != nil {
 		cleanupTmp()
-		return fmt.Errorf("replace config %q: %w", path, err)
+		return fmt.Errorf("replace config %q: %w", targetPath, err)
 	}
 	return nil
+}
+
+func resolveSaveTarget(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return path
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(path); evalErr == nil {
+		return resolved
+	}
+	if linkTarget, readErr := os.Readlink(path); readErr == nil {
+		if !filepath.IsAbs(linkTarget) {
+			return filepath.Join(filepath.Dir(path), linkTarget)
+		}
+		return linkTarget
+	}
+	return path
 }
 
 func filterNonEmpty(items []string) []string {
