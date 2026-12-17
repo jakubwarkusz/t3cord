@@ -229,6 +229,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "r":
 		if m.fieldCursor >= 0 && m.fieldCursor < len(fields) {
+			m.showPreviewPane = false
 			fields[m.fieldCursor].reset(&m.cfg)
 			m.dirty = true
 			m.setStatus(statusInfo, "Reset "+fields[m.fieldCursor].label+" to default.")
@@ -239,6 +240,7 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		if m.fieldCursor < 0 || m.fieldCursor >= len(fields) {
 			return m, nil
 		}
+		m.showPreviewPane = false
 		f := fields[m.fieldCursor]
 		switch f.kind {
 		case kindBool:

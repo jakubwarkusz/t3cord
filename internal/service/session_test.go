@@ -78,3 +78,25 @@ func TestSessionTrackerResetsAfterIdle(t *testing.T) {
 		t.Fatalf("SessionStartMs(resume+5s) = %d, want %d", got, resumeAt)
 	}
 }
+
+func TestSessionTrackerSetPollIntervalPreservesSession(t *testing.T) {
+	t.Parallel()
+
+	const start int64 = 1_700_000_000_000
+	tracker := service.NewSessionTracker(5_000, start)
+	tracker.SetActive(true, start)
+
+	// Slow polling to 65s: threshold recalibrates to 260s without resetting the active session.
+	tracker.SetPollInterval(65_000)
+
+	later := start + 65_000
+	if tracker.Tick(later) {
+		t.Fatalf("Tick(65s after recalibration) = true, want false")
+	}
+	if !tracker.IsActive() {
+		t.Fatalf("IsActive() = false, want true")
+	}
+	if got := tracker.SessionStartMs(later); got != start {
+		t.Fatalf("SessionStartMs(later) = %d, want %d", got, start)
+	}
+}

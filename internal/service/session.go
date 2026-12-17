@@ -29,6 +29,11 @@ func (s *SessionTracker) IsActive() bool {
 	return s.active
 }
 
+// SetPollInterval recalibrates the sleep-gap threshold without resetting the active session.
+func (s *SessionTracker) SetPollInterval(pollIntervalMs int) {
+	s.sleepGapThresholdMs = max(int64(pollIntervalMs)*4, 60_000)
+}
+
 // Tick records a sync tick and returns true when the wall-clock jump exceeds the sleep threshold.
 func (s *SessionTracker) Tick(nowMs int64) bool {
 	gapMs := nowMs - s.lastTickMs

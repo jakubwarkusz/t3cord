@@ -162,13 +162,14 @@ func Load(path string) (Config, error) {
 	return Parse(data)
 }
 
-// Save writes cfg as formatted JSON to path, creating parent directories when needed.
+// Save writes cfg as formatted JSON to path atomically, creating parent directories when needed.
 func Save(cfg Config, path string) error {
 	if path == "" {
 		path = DefaultConfigPath()
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
 
@@ -178,8 +179,44 @@ func Save(cfg Config, path string) error {
 	}
 	encoded = append(encoded, '\n')
 
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		return fmt.Errorf("write config %q: %w", path, err)
+	tmp, err := os.CreateTemp(dir, ".t3cord-config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() {
+		if rmErr := os.Remove(tmpPath); rmErr != nil {
+			return
+		}
+	}
+	closeTmp := func() {
+		if closeErr := tmp.Close(); closeErr != nil {
+			return
+		}
+	}
+
+	if err := tmp.Chmod(0o600); err != nil {
+		closeTmp()
+		cleanupTmp()
+		return fmt.Errorf("chmod temp config %q: %w", tmpPath, err)
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		closeTmp()
+		cleanupTmp()
+		return fmt.Errorf("write temp config %q: %w", tmpPath, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		closeTmp()
+		cleanupTmp()
+		return fmt.Errorf("sync temp config %q: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("close temp config %q: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, path); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("replace config %q: %w", path, err)
 	}
 	return nil
 }

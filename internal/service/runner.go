@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -84,35 +85,69 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	defer r.cleanup()
+	if runtime.GOOS == "windows" {
+		pidPath := WindowsPIDPath(os.Getenv)
+		writeDaemonPID(pidPath, os.Getpid())
+		defer removeDaemonPID(pidPath, os.Getpid())
+	}
 
 	r.syncOnce(ctx)
 
-	pollInterval := time.Duration(r.cfg.PollIntervalMs) * time.Millisecond
-	ticker := time.NewTicker(pollInterval)
+	currentPollMs := r.cfg.PollIntervalMs
+	ticker := time.NewTicker(time.Duration(currentPollMs) * time.Millisecond)
 	defer ticker.Stop()
 
+	watchedDir := r.cfg.T3UserDataDir
 	watcher, watchEvents := r.startWalWatcher()
-	if watcher != nil {
-		defer func() {
-			if err := watcher.Close(); err != nil {
+	defer func() {
+		if watcher != nil {
+			if closeErr := watcher.Close(); closeErr != nil {
 				return
 			}
-		}()
-	}
+		}
+	}()
 
 	var debounceTimer *time.Timer
 	var debounceCh <-chan time.Time
 
+	stopDebounce := func() {
+		if debounceTimer != nil {
+			if !debounceTimer.Stop() {
+				select {
+				case <-debounceTimer.C:
+				default:
+				}
+			}
+			debounceTimer = nil
+		}
+		debounceCh = nil
+	}
+
+	syncAndReconcile := func() {
+		r.syncOnce(ctx)
+		if r.cfg.PollIntervalMs != currentPollMs && r.cfg.PollIntervalMs >= 1_000 {
+			currentPollMs = r.cfg.PollIntervalMs
+			ticker.Reset(time.Duration(currentPollMs) * time.Millisecond)
+		}
+		if r.cfg.T3UserDataDir != watchedDir {
+			stopDebounce()
+			if watcher != nil {
+				if closeErr := watcher.Close(); closeErr != nil {
+					watcher = nil
+				}
+			}
+			watcher, watchEvents = r.startWalWatcher()
+			watchedDir = r.cfg.T3UserDataDir
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
+			stopDebounce()
 			return nil
 		case <-ticker.C:
-			prevPoll := r.cfg.PollIntervalMs
-			r.syncOnce(ctx)
-			if r.cfg.PollIntervalMs != prevPoll && r.cfg.PollIntervalMs >= 1_000 {
-				ticker.Reset(time.Duration(r.cfg.PollIntervalMs) * time.Millisecond)
-			}
+			syncAndReconcile()
 		case ev, ok := <-watchEvents:
 			if !ok {
 				watchEvents = nil
@@ -141,7 +176,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-debounceCh:
 			debounceCh = nil
 			debounceTimer = nil
-			r.syncOnce(ctx)
+			syncAndReconcile()
 		}
 	}
 }
@@ -235,11 +270,21 @@ func (r *Runner) reloadConfigIfChanged() {
 	}
 	mtimeNs := info.ModTime().UnixNano()
 	size := info.Size()
+	// Skip transient empty/truncated files so non-atomic external writes never fall back to
+	// default config and temporarily disable privacy masking.
+	if size == 0 {
+		return
+	}
 	if mtimeNs == r.configMtimeNs && size == r.configSize {
 		return
 	}
 
-	updated, loadErr := config.Load(r.configPath)
+	raw, readErr := os.ReadFile(r.configPath)
+	if readErr != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		return
+	}
+
+	updated, loadErr := config.Parse(raw)
 	if loadErr != nil {
 		return
 	}
@@ -261,6 +306,9 @@ func (r *Runner) reloadConfigIfChanged() {
 	if updated.T3UserDataDir != r.cfg.T3UserDataDir {
 		r.closeDB()
 		r.usage.Clear()
+	}
+	if updated.PollIntervalMs != r.cfg.PollIntervalMs {
+		r.session.SetPollInterval(updated.PollIntervalMs)
 	}
 
 	r.cfg = updated

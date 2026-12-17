@@ -27,7 +27,7 @@ func (m Model) View() string {
 		right := renderPreviewPanel(m.cfg, m.preview, m.previewMode, rightWidth, th)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, "  ", right)
 	case compact:
-		if m.showPreviewPane {
+		if m.showPreviewPane && m.mode == modeBrowse {
 			body = renderPreviewPanel(m.cfg, m.preview, m.previewMode, totalWidth, th)
 		} else {
 			body = m.renderEditorPanel(totalWidth, panelBudget)

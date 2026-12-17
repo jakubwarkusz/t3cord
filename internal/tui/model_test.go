@@ -300,3 +300,32 @@ func TestIdleTimeoutZeroAndBounds(t *testing.T) {
 		t.Fatalf("IdleTimeoutMs = %d, want 0", m.Config().IdleTimeoutMs)
 	}
 }
+
+func TestCompactPreviewEnterRevealsEditor(t *testing.T) {
+	t.Parallel()
+
+	m := tui.NewModel(tui.Options{
+		Config:     config.Default(),
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	next, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = next.(tui.Model)
+
+	// Press 'v' to switch to compact preview pane, then 'enter' to edit Client ID.
+	m, _ = sendKey(m, "v")
+	if !strings.Contains(m.View(), "Live Preview") {
+		t.Fatalf("expected Live Preview after pressing v at 80x24")
+	}
+
+	m, _ = sendKey(m, "enter")
+	view := m.View()
+	if strings.Contains(view, "Live Preview") {
+		t.Fatalf("expected compact preview to hide once editor opens on Enter")
+	}
+	if !strings.Contains(view, "Client ID") {
+		t.Fatalf("expected editor pane with Client ID to be visible after v then Enter")
+	}
+}
