@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-17
+
+### Added
+
+- Add interactive TUI config editor with live presence preview ([fdddff3](https://github.com/jakubwarkusz/t3cord/commit/fdddff3f812c6186006225ab85a9e4183978a890))
+
+### Fixed
+
+- *(usage)* Count Codex tokens when the cache is incomplete by [@oliverperzyk](https://github.com/oliverperzyk) ([8cabb11](https://github.com/jakubwarkusz/t3cord/commit/8cabb1152b1360900811243b29352701f4b37802))
+- Resolve TUI editor review findings and add live config reload in runner ([b9c9dc0](https://github.com/jakubwarkusz/t3cord/commit/b9c9dc075e9dd26e7a43116bc567882ebeb108db))
+- Atomic config save, runner live reload reconciliation, Windows daemon PID lifecycle, and compact preview editor visibility ([5be10f9](https://github.com/jakubwarkusz/t3cord/commit/5be10f910ae4be6573af525a91e2e6b82dc88232))
+- Verify Windows daemon process identity, preserve config symlinks, and tick session before reload ([45b9be7](https://github.com/jakubwarkusz/t3cord/commit/45b9be7d0867441c4d981bca64dd2610cc14225f))
+- Pass context to UsageReader.Read in TUI preview ([ea76651](https://github.com/jakubwarkusz/t3cord/commit/ea766511252067a5ca2d4825cde5f2253f1084f1))
+
+### Miscellaneous
+
+- *(quality)* Applied quality checks mentioned in comment by [@oliverperzyk](https://github.com/oliverperzyk) ([a266d5d](https://github.com/jakubwarkusz/t3cord/commit/a266d5d4acf506f59decc0cac8968413c89c8ec6))
+
 ## [1.0.1] - 2026-12-17
 
 ### Fixed
@@ -112,6 +130,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initialize repository, toolchain, lefthook, and CI ([24b100b](https://github.com/jakubwarkusz/t3cord/commit/24b100b8c229daac29663e369b7fe6cec26ba3fe))
 - Add release workflow, cliff config, and package metadata ([d92e42d](https://github.com/jakubwarkusz/t3cord/commit/d92e42d9a0961956ad496d9f30218d7bd6d18232))
 
+[1.1.0]: https://github.com/jakubwarkusz/t3cord/compare/v1.0.1..v1.1.0
 [1.0.1]: https://github.com/jakubwarkusz/t3cord/compare/v1.0.0..v1.0.1
 [1.0.0]: https://github.com/jakubwarkusz/t3cord/compare/v0.4.2..v1.0.0
 [0.4.2]: https://github.com/jakubwarkusz/t3cord/compare/v0.4.1..v0.4.2
