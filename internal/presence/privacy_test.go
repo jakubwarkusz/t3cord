@@ -92,4 +92,21 @@ func TestPrivacyRules(t *testing.T) {
 	if !presence.IsProjectHidden(proj, invalidAllowCfg) {
 		t.Fatalf("expected invalid allowlist regex to fail closed")
 	}
+
+	greekProj := &sources.ProjectInfo{
+		ID:            "p3",
+		Title:         "οδός",
+		WorkspaceRoot: "/Users/jakub/work/οδός",
+	}
+	greekCfg := base
+	greekCfg.HiddenProjects = []string{"/ΟΔΌΣ/"}
+	if !presence.IsProjectHidden(greekProj, greekCfg) {
+		t.Fatalf("expected Greek Σ/ς case folding to hide project")
+	}
+
+	greekLookaheadCfg := base
+	greekLookaheadCfg.HiddenProjects = []string{"/(?=.*ΟΔΌΣ)/"}
+	if !presence.IsProjectHidden(greekProj, greekLookaheadCfg) {
+		t.Fatalf("expected Greek Σ/ς case folding with lookahead to hide project")
+	}
 }

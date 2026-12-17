@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/dlclark/regexp2"
 
@@ -16,12 +17,17 @@ const regexMatchTimeout = 50 * time.Millisecond
 
 func matchesPattern(value, pattern string, failClosed bool) bool {
 	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") && len(pattern) > 2 {
-		re, err := regexp2.Compile(pattern[1:len(pattern)-1], regexp2.ECMAScript|regexp2.IgnoreCase)
+		expr := pattern[1 : len(pattern)-1]
+		if re, err := regexp.Compile("(?i)" + expr); err == nil {
+			return re.MatchString(value)
+		}
+
+		re2, err := regexp2.Compile(foldNonASCII(expr), regexp2.ECMAScript|regexp2.Unicode|regexp2.IgnoreCase)
 		if err != nil {
 			return failClosed
 		}
-		re.MatchTimeout = regexMatchTimeout
-		matched, matchErr := re.MatchString(value)
+		re2.MatchTimeout = regexMatchTimeout
+		matched, matchErr := re2.MatchString(foldNonASCII(value))
 		if matchErr != nil {
 			return failClosed
 		}
@@ -38,6 +44,21 @@ func matchesPattern(value, pattern string, failClosed bool) bool {
 	}
 
 	return strings.EqualFold(value, pattern)
+}
+
+func foldNonASCII(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r <= unicode.MaxASCII {
+			return r
+		}
+		best := r
+		for f := unicode.SimpleFold(r); f != r; f = unicode.SimpleFold(f) {
+			if f > unicode.MaxASCII && f < best {
+				best = f
+			}
+		}
+		return best
+	}, s)
 }
 
 // IsScratchProject reports whether project represents T3 Code's built-in scratch workspace.
