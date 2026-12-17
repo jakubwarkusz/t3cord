@@ -55,6 +55,7 @@ type ModelRateEntry struct {
 type usageTurn struct {
 	ts         int64
 	modelIdx   int
+	modelName  string
 	input      int64
 	cacheRead  int64
 	cacheWrite int64
@@ -62,10 +63,15 @@ type usageTurn struct {
 	reasoning  int64
 }
 
+type fileStatKey struct {
+	path    string
+	mtimeNs int64
+	size    int64
+}
+
 type cachedUsageEntry struct {
-	path           string
-	mtimeNs        int64
-	size           int64
+	scan           fileStatKey
+	antigravity    fileStatKey
 	ratesMtimeNs   int64
 	dayKey         int
 	sessionStartMs int64
@@ -78,10 +84,22 @@ type UsageReader struct {
 	entry *cachedUsageEntry
 }
 
-var usageCacheFilenameRe = regexp.MustCompile(`^usage-scan-cache-v(\d+)\.json$`)
+var (
+	usageCacheFilenameRe            = regexp.MustCompile(`^usage-scan-cache-v(\d+)\.json$`)
+	antigravityUsageCacheFilenameRe = regexp.MustCompile(`^usage-antigravity-cache-v(\d+)\.json$`)
+)
 
 // FindLatestUsageCacheFile returns the highest-versioned usage-scan-cache-v*.json in userDataDir.
 func FindLatestUsageCacheFile(userDataDir string) string {
+	return findLatestVersionedFile(userDataDir, usageCacheFilenameRe)
+}
+
+// FindLatestAntigravityUsageCacheFile returns the highest-versioned usage-antigravity-cache-v*.json in userDataDir.
+func FindLatestAntigravityUsageCacheFile(userDataDir string) string {
+	return findLatestVersionedFile(userDataDir, antigravityUsageCacheFilenameRe)
+}
+
+func findLatestVersionedFile(userDataDir string, pattern *regexp.Regexp) string {
 	entries, err := os.ReadDir(userDataDir)
 	if err != nil {
 		return ""
@@ -93,7 +111,7 @@ func FindLatestUsageCacheFile(userDataDir string) string {
 		if entry.IsDir() {
 			continue
 		}
-		matches := usageCacheFilenameRe.FindStringSubmatch(entry.Name())
+		matches := pattern.FindStringSubmatch(entry.Name())
 		if len(matches) != 2 {
 			continue
 		}
@@ -107,16 +125,32 @@ func FindLatestUsageCacheFile(userDataDir string) string {
 	return latestFile
 }
 
-// Read returns token and cost totals from T3 Code's local usage cache, reusing cached aggregates when unchanged.
-func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
-	cachePath := FindLatestUsageCacheFile(userDataDir)
-	if cachePath == "" {
-		return UsageSnapshot{}
+func statFileKey(path string) fileStatKey {
+	if path == "" {
+		return fileStatKey{}
 	}
-
-	info, err := os.Stat(cachePath)
+	info, err := os.Stat(path)
 	if err != nil {
-		return UsageSnapshot{SourceFile: cachePath}
+		return fileStatKey{path: path}
+	}
+	return fileStatKey{
+		path:    path,
+		mtimeNs: info.ModTime().UnixNano(),
+		size:    info.Size(),
+	}
+}
+
+// Read returns token and cost totals from T3 Code's local usage caches, reusing cached aggregates when unchanged.
+func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
+	scanKey := statFileKey(FindLatestUsageCacheFile(userDataDir))
+	agKey := statFileKey(FindLatestAntigravityUsageCacheFile(userDataDir))
+
+	sourceFile := scanKey.path
+	if sourceFile == "" {
+		sourceFile = agKey.path
+	}
+	if sourceFile == "" {
+		return UsageSnapshot{}
 	}
 
 	ratesPath := filepath.Join(userDataDir, "usage-model-rates.json")
@@ -129,9 +163,8 @@ func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) Usag
 
 	r.mu.Lock()
 	if r.entry != nil &&
-		r.entry.path == cachePath &&
-		r.entry.mtimeNs == info.ModTime().UnixNano() &&
-		r.entry.size == info.Size() &&
+		r.entry.scan == scanKey &&
+		r.entry.antigravity == agKey &&
 		r.entry.ratesMtimeNs == ratesMtimeNs &&
 		r.entry.dayKey == dayKey &&
 		r.entry.sessionStartMs == sessionStartMs {
@@ -144,14 +177,21 @@ func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) Usag
 	startOfDayMs := startOfLocalDayMs(nowMs)
 	minCutoffMs := min(startOfDayMs, sessionStartMs)
 
-	models, turns, err := streamUsageCache(cachePath, minCutoffMs)
-	if err != nil {
-		return UsageSnapshot{SourceFile: cachePath}
+	var turns []usageTurn
+	if scanKey.path != "" && scanKey.size > 0 {
+		if scanTurns, err := streamUsageCache(scanKey.path, "models", "files", "r", minCutoffMs); err == nil {
+			turns = append(turns, scanTurns...)
+		}
+	}
+	if agKey.path != "" && agKey.size > 0 {
+		if agTurns, err := streamUsageCache(agKey.path, "strings", "databases", "c", minCutoffMs); err == nil {
+			turns = append(turns, agTurns...)
+		}
 	}
 
 	var rates map[string]ModelRateEntry
 	if ratesMtimeNs >= 0 && len(turns) > 0 {
-		needed := collectNeededModels(models, turns)
+		needed := collectNeededModels(turns)
 		if len(needed) > 0 {
 			if loaded, loadErr := streamModelRates(ratesPath, needed); loadErr == nil {
 				rates = loaded
@@ -159,13 +199,12 @@ func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) Usag
 		}
 	}
 
-	snap := aggregateTurns(turns, models, rates, startOfDayMs, sessionStartMs, cachePath)
+	snap := aggregateTurns(turns, rates, startOfDayMs, sessionStartMs, sourceFile)
 
 	r.mu.Lock()
 	r.entry = &cachedUsageEntry{
-		path:           cachePath,
-		mtimeNs:        info.ModTime().UnixNano(),
-		size:           info.Size(),
+		scan:           scanKey,
+		antigravity:    agKey,
 		ratesMtimeNs:   ratesMtimeNs,
 		dayKey:         dayKey,
 		sessionStartMs: sessionStartMs,
@@ -205,9 +244,11 @@ func AggregateUsageDocument(
 			if ts < minCutoffMs {
 				continue
 			}
+			modelIdx := int(toNonNegInt64(rec[1]))
 			turns = append(turns, usageTurn{
 				ts:         ts,
-				modelIdx:   int(toNonNegInt64(rec[1])),
+				modelIdx:   modelIdx,
+				modelName:  models[modelIdx],
 				input:      toNonNegInt64(rec[3]),
 				cacheRead:  toNonNegInt64(rec[4]),
 				cacheWrite: toNonNegInt64(rec[5]),
@@ -217,12 +258,11 @@ func AggregateUsageDocument(
 		}
 	}
 
-	return aggregateTurns(turns, models, rates, startOfDayMs, sessionStartMs, sourceFile)
+	return aggregateTurns(turns, rates, startOfDayMs, sessionStartMs, sourceFile)
 }
 
 func aggregateTurns(
 	turns []usageTurn,
-	models map[int]string,
 	rates map[string]ModelRateEntry,
 	startOfDayMs int64,
 	sessionStartMs int64,
@@ -235,12 +275,12 @@ func aggregateTurns(
 
 	for _, t := range turns {
 		var rate *ModelRateEntry
-		if modelName := models[t.modelIdx]; modelName != "" {
-			if cached, ok := rateCache[modelName]; ok {
+		if t.modelName != "" {
+			if cached, ok := rateCache[t.modelName]; ok {
 				rate = cached
 			} else {
-				rate = lookupModelRate(rates, modelName)
-				rateCache[modelName] = rate
+				rate = lookupModelRate(rates, t.modelName)
+				rateCache[t.modelName] = rate
 			}
 		}
 
@@ -277,10 +317,10 @@ func aggregateTurns(
 	}
 }
 
-func streamUsageCache(path string, minCutoffMs int64) (map[int]string, []usageTurn, error) {
+func streamUsageCache(path, modelsKey, entriesKey, recordsKey string, minCutoffMs int64) ([]usageTurn, error) {
 	f, err := os.Open(path) //nolint:gosec // local T3 userdata cache path
 	if err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	defer func() {
 		if closeErr := f.Close(); closeErr != nil {
@@ -290,7 +330,7 @@ func streamUsageCache(path string, minCutoffMs int64) (map[int]string, []usageTu
 
 	dec := json.NewDecoder(bufio.NewReaderSize(f, 32*1024))
 	if err := expectDelim(dec, '{'); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 
 	models := make(map[int]string)
@@ -299,35 +339,39 @@ func streamUsageCache(path string, minCutoffMs int64) (map[int]string, []usageTu
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
-			return nil, nil, err
+			return nil, err
 		}
 		key, ok := keyTok.(string)
 		if !ok {
-			return nil, nil, io.ErrUnexpectedEOF
+			return nil, io.ErrUnexpectedEOF
 		}
 
 		switch key {
-		case "models":
+		case modelsKey:
 			var raw json.RawMessage
 			if err := dec.Decode(&raw); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 			models = parseModelsMap(raw)
-		case "files":
-			if err := streamUsageFiles(dec, minCutoffMs, &turns); err != nil {
-				return nil, nil, err
+		case entriesKey:
+			if err := streamUsageEntries(dec, recordsKey, minCutoffMs, &turns); err != nil {
+				return nil, err
 			}
 		default:
 			if err := skipJSONValue(dec); err != nil {
-				return nil, nil, err
+				return nil, err
 			}
 		}
 	}
 
-	return models, turns, nil
+	for i := range turns {
+		turns[i].modelName = models[turns[i].modelIdx]
+	}
+
+	return turns, nil
 }
 
-func streamUsageFiles(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) error {
+func streamUsageEntries(dec *json.Decoder, recordsKey string, minCutoffMs int64, turns *[]usageTurn) error {
 	if err := expectDelim(dec, '{'); err != nil {
 		return err
 	}
@@ -336,7 +380,7 @@ func streamUsageFiles(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) 
 		if _, err := dec.Token(); err != nil {
 			return err
 		}
-		if err := streamUsageFileEntry(dec, minCutoffMs, turns); err != nil {
+		if err := streamUsageFileEntry(dec, recordsKey, minCutoffMs, turns); err != nil {
 			return err
 		}
 	}
@@ -344,7 +388,7 @@ func streamUsageFiles(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) 
 	return expectDelim(dec, '}')
 }
 
-func streamUsageFileEntry(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) error {
+func streamUsageFileEntry(dec *json.Decoder, recordsKey string, minCutoffMs int64, turns *[]usageTurn) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return err
@@ -363,7 +407,7 @@ func streamUsageFileEntry(dec *json.Decoder, minCutoffMs int64, turns *[]usageTu
 		if !ok {
 			return io.ErrUnexpectedEOF
 		}
-		if key == "r" {
+		if key == recordsKey {
 			if err := streamUsageRecords(dec, minCutoffMs, turns); err != nil {
 				return err
 			}
@@ -522,11 +566,11 @@ func streamModelRates(path string, neededLower map[string]struct{}) (map[string]
 	return rates, nil
 }
 
-func collectNeededModels(models map[int]string, turns []usageTurn) map[string]struct{} {
+func collectNeededModels(turns []usageTurn) map[string]struct{} {
 	needed := make(map[string]struct{})
 	for _, t := range turns {
-		if name := models[t.modelIdx]; name != "" {
-			needed[strings.ToLower(name)] = struct{}{}
+		if t.modelName != "" {
+			needed[strings.ToLower(t.modelName)] = struct{}{}
 		}
 	}
 	return needed

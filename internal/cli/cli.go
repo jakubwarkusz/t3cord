@@ -412,23 +412,20 @@ func resolveStableBinaryPath(exe string) string {
 
 func homebrewStablePath(exe, resolved string) string {
 	slashed := filepath.ToSlash(resolved)
-	prefix, rest, ok := strings.Cut(slashed, "/Cellar/")
-	if !ok || prefix == "" {
-		return ""
-	}
-	formula, _, ok := strings.Cut(rest, "/")
-	if !ok || formula == "" {
-		return ""
-	}
-
-	optCandidate := filepath.Join(filepath.FromSlash(prefix), "opt", formula, "bin", filepath.Base(resolved))
-	if target, err := filepath.EvalSymlinks(optCandidate); err == nil && target == resolved {
-		return optCandidate
+	if prefix, rest, ok := strings.Cut(slashed, "/Cellar/"); ok && prefix != "" {
+		if formula, _, found := strings.Cut(rest, "/"); found && formula != "" {
+			optCandidate := filepath.Join(filepath.FromSlash(prefix), "opt", formula, "bin", filepath.Base(resolved))
+			if target, err := filepath.EvalSymlinks(optCandidate); err == nil && target == resolved {
+				return optCandidate
+			}
+		}
 	}
 
-	if exe != resolved {
-		if target, err := filepath.EvalSymlinks(exe); err == nil && target == resolved {
-			return exe
+	if strings.Contains(slashed, "/Cellar/") || strings.Contains(slashed, "/Caskroom/") {
+		if exe != resolved {
+			if target, err := filepath.EvalSymlinks(exe); err == nil && target == resolved {
+				return exe
+			}
 		}
 	}
 

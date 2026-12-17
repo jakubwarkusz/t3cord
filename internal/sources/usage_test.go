@@ -96,3 +96,47 @@ func TestUsageReaderCachesAndInvalidates(t *testing.T) {
 		t.Fatalf("updated total = %d, want 4000", third.TodayTokens.Total)
 	}
 }
+
+func TestUsageReaderCombinesAntigravityCache(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	now := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC).UnixMilli()
+
+	scanPayload, err := json.Marshal(map[string]any{
+		"models": []string{"claude-opus"},
+		"files": map[string]any{
+			"claude.jsonl": map[string]any{
+				"r": [][]any{{now - 2_000, 0, 0, 1_000, 500, 0, 250, 0}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal scan cache: %v", err)
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, "usage-scan-cache-v19.json"), scanPayload, 0o600); writeErr != nil {
+		t.Fatalf("write scan cache: %v", writeErr)
+	}
+
+	agPayload, err := json.Marshal(map[string]any{
+		"version": 2,
+		"strings": []string{"gemini-4-neon", "conv-1"},
+		"databases": map[string]any{
+			"conv-1.db": map[string]any{
+				"c": [][]any{{now - 1_000, 0, 1, 2_000, 1_000, 0, 500, 250, "antigravity:1"}},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("marshal antigravity cache: %v", err)
+	}
+	if writeErr := os.WriteFile(filepath.Join(dir, "usage-antigravity-cache-v1.json"), agPayload, 0o600); writeErr != nil {
+		t.Fatalf("write antigravity cache: %v", writeErr)
+	}
+
+	var reader sources.UsageReader
+	snap := reader.Read(dir, now-60_000, now)
+	if snap.TodayTokens.Total != 5_500 {
+		t.Fatalf("combined TodayTokens.Total = %d, want 5500", snap.TodayTokens.Total)
+	}
+}

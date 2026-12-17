@@ -44,15 +44,12 @@ changelog:
 release:
     prerelease: auto
 
-brews:
+homebrew_casks:
     - name: t3cord
       homepage: https://github.com/jakubwarkusz/t3cord
       description: Discord Rich Presence daemon and CLI for T3 Code
       license: MIT
-      directory: Formula
       repository:
           owner: jakubwarkusz
           name: homebrew-tap
           token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
-      test: |
-          system "#{bin}/t3cord", "--version"
