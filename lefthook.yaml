@@ -1,14 +1,39 @@
+# Git hooks. Install once with `lefthook install`; skip a run with LEFTHOOK=0.
+min_version: 2.3.2
+
 pre-commit:
+    parallel: true
     jobs:
-        - name: format
-          run: pnpm exec oxfmt --config ./oxfmt.config.ts --no-error-on-unmatched-pattern {staged_files}
-          glob: "*.{ts,json,md,yaml}"
+        - name: gofmt
+          glob: "*.go"
+          run: gofmt -w {staged_files}
           stage_fixed: true
 
+        - name: typos
+          run: typos --force-exclude {staged_files}
+
+commit-msg:
+    jobs:
+        - name: conventional commit
+          run: |
+              head -n1 {1} | grep -qE '^(feat|fix|chore|docs|style|refactor|perf|test|build|ci|revert)(\([a-z0-9-]+\))?!?: .+' || {
+                echo "Use Conventional Commits: type(scope): summary, e.g. feat(discord): add IPC client"
+                exit 1
+              }
+
+pre-push:
+    parallel: true
+    jobs:
         - name: lint
-          run: pnpm exec oxlint --config ./oxlint.config.ts --deny-warnings --fix --no-error-on-unmatched-pattern {staged_files}
-          glob: "*.ts"
-          stage_fixed: true
+          glob: ["*.go", "go.mod", "go.sum", ".golangci.yaml"]
+          run: |
+              if find . -name '*.go' | grep -q .; then
+                golangci-lint run ./...
+              fi
 
-        - name: type-check
-          run: pnpm type-check
+        - name: test
+          glob: ["*.go", "go.mod", "go.sum"]
+          run: |
+              if find . -name '*.go' | grep -q .; then
+                go test -race ./...
+              fi

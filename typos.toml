@@ -1,0 +1,10 @@
+[files]
+extend-exclude = ["bin/", "dist/", "tmp/", "go.sum", "CHANGELOG.md"]
+
+[default.extend-words]
+t3cord = "t3cord"
+t3code = "t3code"
+schtasks = "schtasks"
+launchd = "launchd"
+launchctl = "launchctl"
+opencode = "opencode"

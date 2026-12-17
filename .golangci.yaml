@@ -1,0 +1,69 @@
+version: "2"
+
+run:
+    timeout: 5m
+
+linters:
+    default: standard
+    enable:
+        - bodyclose
+        - contextcheck
+        - durationcheck
+        - errname
+        - errorlint
+        - exhaustive
+        - gocritic
+        - gosec
+        - misspell
+        - nilerr
+        - noctx
+        - nolintlint
+        - prealloc
+        - revive
+        - sqlclosecheck
+        - unconvert
+        - unparam
+        - wastedassign
+    settings:
+        exhaustive:
+            default-signifies-exhaustive: false
+        errcheck:
+            check-type-assertions: true
+            check-blank: true
+        govet:
+            enable-all: true
+            disable:
+                - fieldalignment
+                - inline
+        revive:
+            rules:
+                - name: var-naming
+                - name: error-return
+                - name: error-strings
+                - name: receiver-naming
+                - name: context-as-argument
+                - name: context-keys-type
+                - name: empty-block
+                - name: superfluous-else
+                - name: unused-parameter
+        nolintlint:
+            require-explanation: true
+            require-specific: true
+    exclusions:
+        generated: strict
+        rules:
+            - path: _test\.go$
+              linters:
+                  - gosec
+                  - errcheck
+
+formatters:
+    enable:
+        - gofmt
+        - goimports
+    settings:
+        goimports:
+            local-prefixes:
+                - github.com/jakubwarkusz/t3cord
+    exclusions:
+        generated: strict
