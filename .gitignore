@@ -1,5 +1,6 @@
-node_modules/
-dist/
-coverage/
+/bin/
+/dist/
+/tmp/
+coverage.out
 .DS_Store
 *.log

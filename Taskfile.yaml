@@ -1,0 +1,45 @@
+version: "3"
+
+tasks:
+    default:
+        desc: List available tasks
+        cmd: task --list
+
+    fmt:
+        desc: Format Go files
+        cmd: golangci-lint fmt ./...
+
+    lint:
+        desc: Run golangci-lint and typos
+        cmds:
+            - |
+                if find . -name '*.go' | grep -q .; then
+                  golangci-lint run ./...
+                else
+                  echo "No Go source files yet; skipping golangci-lint."
+                fi
+            - typos
+
+    test:
+        desc: Run Go tests with race detector
+        cmds:
+            - |
+                if find . -name '*.go' | grep -q .; then
+                  go test -race ./...
+                else
+                  echo "No Go source files yet; skipping go test."
+                fi
+
+    build:
+        desc: Build t3cord binary into bin/t3cord
+        cmd: go build -o bin/t3cord ./cmd/t3cord
+
+    check:
+        desc: Full local verification gate (format, lint, typos, tests)
+        cmds:
+            - |
+                if find . -name '*.go' | grep -q .; then
+                  test -z "$(gofmt -l .)"
+                fi
+            - task: lint
+            - task: test

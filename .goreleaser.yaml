@@ -1,0 +1,58 @@
+version: 2
+
+project_name: t3cord
+
+before:
+    hooks:
+        - go mod tidy
+
+builds:
+    - id: t3cord
+      main: ./cmd/t3cord
+      binary: t3cord
+      env:
+          - CGO_ENABLED=0
+      goos:
+          - darwin
+          - linux
+          - windows
+      goarch:
+          - amd64
+          - arm64
+      ignore:
+          - goos: windows
+            goarch: arm64
+      ldflags:
+          - -s -w -X main.version={{.Version}}
+
+archives:
+    - id: default
+      name_template: "{{ .ProjectName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}"
+      formats:
+          - tar.gz
+      format_overrides:
+          - goos: windows
+            formats:
+                - zip
+
+checksum:
+    name_template: checksums.txt
+
+changelog:
+    disable: true
+
+release:
+    prerelease: auto
+
+brews:
+    - name: t3cord
+      homepage: https://github.com/jakubwarkusz/t3cord
+      description: Discord Rich Presence daemon and CLI for T3 Code
+      license: MIT
+      directory: Formula
+      repository:
+          owner: jakubwarkusz
+          name: homebrew-tap
+          token: "{{ .Env.HOMEBREW_TAP_GITHUB_TOKEN }}"
+      test: |
+          system "#{bin}/t3cord", "--version"
