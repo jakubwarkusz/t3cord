@@ -49,14 +49,15 @@ type Model struct {
 	preview    PreviewData
 	onSave     func(cfg config.Config) (string, error)
 
-	th          theme
-	width       int
-	height      int
-	activeTab   tabID
-	fieldCursor int
-	mode        editorMode
-	previewMode previewMode
-	dirty       bool
+	th              theme
+	width           int
+	height          int
+	activeTab       tabID
+	fieldCursor     int
+	mode            editorMode
+	previewMode     previewMode
+	showPreviewPane bool
+	dirty           bool
 
 	input textinput.Model
 
@@ -74,7 +75,7 @@ type Model struct {
 // NewModel builds an initialized Model ready for Bubble Tea or unit tests.
 func NewModel(opts Options) Model {
 	ti := textinput.New()
-	ti.CharLimit = 256
+	ti.CharLimit = 0
 	ti.Width = 44
 
 	return Model{
@@ -220,6 +221,10 @@ func (m Model) handleBrowseKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 
 	case "p":
 		m.previewMode = m.previewMode.next()
+		return m, nil
+
+	case "v":
+		m.showPreviewPane = !m.showPreviewPane
 		return m, nil
 
 	case "r":

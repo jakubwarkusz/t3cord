@@ -127,7 +127,7 @@ func Parse(data []byte) (Config, error) {
 	if cfg.PollIntervalMs < 1_000 {
 		cfg.PollIntervalMs = defaults.PollIntervalMs
 	}
-	if cfg.IdleTimeoutMs < 60_000 {
+	if cfg.IdleTimeoutMs < 0 || (cfg.IdleTimeoutMs > 0 && cfg.IdleTimeoutMs < 60_000) {
 		cfg.IdleTimeoutMs = defaults.IdleTimeoutMs
 	}
 	if cfg.Privacy.HiddenProjects == nil {

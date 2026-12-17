@@ -34,7 +34,8 @@ func BuildActivity(in BuildInput) *discord.Activity {
 	state := in.State
 	cfg := in.Config
 
-	if state.Activity == sources.ActivityIdle &&
+	if cfg.IdleTimeoutMs > 0 &&
+		state.Activity == sources.ActivityIdle &&
 		state.LastActivityMs > 0 &&
 		nowMs-state.LastActivityMs > int64(cfg.IdleTimeoutMs) {
 		return nil

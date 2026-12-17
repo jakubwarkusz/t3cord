@@ -66,6 +66,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 
 	want := config.Default()
 	want.Privacy.ScratchProjectLabel = "Sandbox"
+	want.IdleTimeoutMs = 0
 	if saveErr := config.Save(want, path); saveErr != nil {
 		t.Fatalf("Save() error = %v", saveErr)
 	}
@@ -76,5 +77,8 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	}
 	if got.Privacy.ScratchProjectLabel != "Sandbox" {
 		t.Fatalf("ScratchProjectLabel = %q, want Sandbox", got.Privacy.ScratchProjectLabel)
+	}
+	if got.IdleTimeoutMs != 0 {
+		t.Fatalf("IdleTimeoutMs = %d, want 0 (disabled)", got.IdleTimeoutMs)
 	}
 }

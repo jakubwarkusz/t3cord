@@ -178,3 +178,125 @@ func TestDirtyQuitRequiresConfirmation(t *testing.T) {
 		t.Fatalf("expected tea.Quit command on confirmation")
 	}
 }
+
+func TestPreviewRendersWithoutAssets(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Default()
+	cfg.Templates.LargeImageKey = ""
+	cfg.Templates.LargeImageText = ""
+	cfg.Templates.ShowProviderBadge = false
+
+	m := tui.NewModel(tui.Options{
+		Config:     cfg,
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	view := m.View()
+	if !strings.Contains(view, "T3 Code") || !strings.Contains(view, "Working on t3cord") {
+		t.Fatalf("expected fallback title and details without assets, got:\n%s", view)
+	}
+}
+
+func TestCompactTerminalKeepsActiveInputVisible(t *testing.T) {
+	t.Parallel()
+
+	m := tui.NewModel(tui.Options{
+		Config:     config.Default(),
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	resized, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 24})
+	m = resized.(tui.Model)
+
+	m, _ = sendKey(m, "3")
+	m, _ = sendKey(m, "enter")
+
+	view := m.View()
+	if !strings.Contains(view, "Details (running)") {
+		t.Fatalf("expected active template field visible at 80x24, got:\n%s", view)
+	}
+	if lineCount := strings.Count(view, "\n") + 1; lineCount > 24 {
+		t.Fatalf("frame height = %d lines, exceeds 24-row terminal:\n%s", lineCount, view)
+	}
+
+	m, _ = sendKey(m, "esc")
+	m, _ = sendKey(m, "v")
+	if !strings.Contains(m.View(), "Live Preview") {
+		t.Fatalf("expected preview toggle to render Live Preview at 80x24")
+	}
+}
+
+func TestButtonLabelEditPreservesLongURL(t *testing.T) {
+	t.Parallel()
+
+	longURL := "https://example.com/repo?" + strings.Repeat("a=123456789&", 26)
+	if len(longURL) <= 256 {
+		t.Fatalf("test fixture URL length = %d, want > 256", len(longURL))
+	}
+
+	cfg := config.Default()
+	cfg.Templates.Buttons = []config.Button{{Label: "Old", URL: longURL}}
+
+	m := tui.NewModel(tui.Options{
+		Config:     cfg,
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	m, _ = sendKey(m, "4")
+	m, _ = sendKey(m, "enter")
+	m, _ = sendKey(m, "enter") // edit label
+	m = typeText(m, "2")
+	m, _ = sendKey(m, "enter") // confirm label -> opens URL input
+	m, _ = sendKey(m, "enter") // confirm URL unchanged
+
+	got := m.Config().Templates.Buttons
+	if len(got) != 1 || got[0].Label != "Old2" || got[0].URL != longURL {
+		t.Fatalf("button = %+v, want Label=Old2 and full %d-char URL", got, len(longURL))
+	}
+}
+
+func TestIdleTimeoutZeroAndBounds(t *testing.T) {
+	t.Parallel()
+
+	m := tui.NewModel(tui.Options{
+		Config:     config.Default(),
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	// Move to Idle Timeout (index 3 on General tab).
+	for range 3 {
+		m, _ = sendKey(m, "j")
+	}
+
+	// Select, clear, enter invalid value 30000 -> rejected.
+	m, _ = sendKey(m, "enter")
+	for range 10 {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = next.(tui.Model)
+	}
+	m = typeText(m, "30000")
+	m, _ = sendKey(m, "enter")
+	if m.Config().IdleTimeoutMs == 30_000 {
+		t.Fatalf("expected 30000 ms to be rejected")
+	}
+
+	// Replace with 0 (disabled) -> accepted.
+	for range 10 {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyBackspace})
+		m = next.(tui.Model)
+	}
+	m = typeText(m, "0")
+	m, _ = sendKey(m, "enter")
+	if m.Config().IdleTimeoutMs != 0 {
+		t.Fatalf("IdleTimeoutMs = %d, want 0", m.Config().IdleTimeoutMs)
+	}
+}

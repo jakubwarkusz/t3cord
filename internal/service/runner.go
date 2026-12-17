@@ -24,16 +24,22 @@ const (
 
 // RunnerOptions configures a background Runner instance.
 type RunnerOptions struct {
-	Config     config.Config
-	OnLog      func(message string)
-	OnActivity func(activity *discord.Activity)
+	Config           config.Config
+	ConfigPath       string
+	ClientIDOverride string
+	OnLog            func(message string)
+	OnActivity       func(activity *discord.Activity)
 }
 
 // Runner watches T3 Code's SQLite WAL and publishes live Discord Rich Presence updates.
 type Runner struct {
-	cfg        config.Config
-	onLog      func(string)
-	onActivity func(*discord.Activity)
+	cfg              config.Config
+	configPath       string
+	clientIDOverride string
+	configMtimeNs    int64
+	configSize       int64
+	onLog            func(string)
+	onActivity       func(*discord.Activity)
 
 	client      *discord.Client
 	session     *SessionTracker
@@ -46,10 +52,22 @@ type Runner struct {
 
 // NewRunner constructs a Runner from opts.
 func NewRunner(opts RunnerOptions) *Runner {
+	var cfgMtime, cfgSize int64
+	if opts.ConfigPath != "" {
+		if info, err := os.Stat(opts.ConfigPath); err == nil {
+			cfgMtime = info.ModTime().UnixNano()
+			cfgSize = info.Size()
+		}
+	}
+
 	return &Runner{
-		cfg:        opts.Config,
-		onLog:      opts.OnLog,
-		onActivity: opts.OnActivity,
+		cfg:              opts.Config,
+		configPath:       opts.ConfigPath,
+		clientIDOverride: opts.ClientIDOverride,
+		configMtimeNs:    cfgMtime,
+		configSize:       cfgSize,
+		onLog:            opts.OnLog,
+		onActivity:       opts.OnActivity,
 		client: discord.NewClient(discord.ClientOptions{
 			ClientID: opts.Config.ClientID,
 			OnLog:    opts.OnLog,
@@ -90,7 +108,11 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-ctx.Done():
 			return nil
 		case <-ticker.C:
+			prevPoll := r.cfg.PollIntervalMs
 			r.syncOnce(ctx)
+			if r.cfg.PollIntervalMs != prevPoll && r.cfg.PollIntervalMs >= 1_000 {
+				ticker.Reset(time.Duration(r.cfg.PollIntervalMs) * time.Millisecond)
+			}
 		case ev, ok := <-watchEvents:
 			if !ok {
 				watchEvents = nil
@@ -203,7 +225,53 @@ func (r *Runner) isT3Active(ctx context.Context, nowMs int64) bool {
 	return r.lastProcRun
 }
 
+func (r *Runner) reloadConfigIfChanged() {
+	if r.configPath == "" {
+		return
+	}
+	info, err := os.Stat(r.configPath)
+	if err != nil {
+		return
+	}
+	mtimeNs := info.ModTime().UnixNano()
+	size := info.Size()
+	if mtimeNs == r.configMtimeNs && size == r.configSize {
+		return
+	}
+
+	updated, loadErr := config.Load(r.configPath)
+	if loadErr != nil {
+		return
+	}
+	if r.clientIDOverride != "" {
+		updated.ClientID = r.clientIDOverride
+	}
+
+	r.configMtimeNs = mtimeNs
+	r.configSize = size
+
+	if updated.ClientID != r.cfg.ClientID && strings.TrimSpace(updated.ClientID) != "" {
+		r.client.ClearActivity()
+		r.client.Disconnect()
+		r.client = discord.NewClient(discord.ClientOptions{
+			ClientID: updated.ClientID,
+			OnLog:    r.onLog,
+		})
+	}
+	if updated.T3UserDataDir != r.cfg.T3UserDataDir {
+		r.closeDB()
+		r.usage.Clear()
+	}
+
+	r.cfg = updated
+	if r.onLog != nil {
+		r.onLog("Reloaded config from " + r.configPath)
+	}
+}
+
 func (r *Runner) syncOnce(ctx context.Context) {
+	r.reloadConfigIfChanged()
+
 	nowMs := time.Now().UnixMilli()
 	if slept := r.session.Tick(nowMs); slept {
 		r.lastProcAt = 0

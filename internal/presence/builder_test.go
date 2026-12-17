@@ -84,6 +84,19 @@ func TestBuildActivityReturnsNilWhenIdlePastTimeout(t *testing.T) {
 	if activity != nil {
 		t.Fatalf("BuildActivity(idle past timeout) = %+v, want nil", activity)
 	}
+
+	cfg.IdleTimeoutMs = 0
+	noTimeout := presence.BuildActivity(presence.BuildInput{
+		Config: cfg,
+		NowMs:  nowMs,
+		State: &sources.StateSnapshot{
+			Activity:       sources.ActivityIdle,
+			LastActivityMs: nowMs - int64(2*time.Hour/time.Millisecond),
+		},
+	})
+	if noTimeout == nil {
+		t.Fatalf("BuildActivity(idleTimeoutMs=0) = nil, want non-nil activity")
+	}
 }
 
 func TestFormattersAndClamping(t *testing.T) {

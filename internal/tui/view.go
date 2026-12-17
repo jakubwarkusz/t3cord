@@ -15,15 +15,25 @@ func (m Model) View() string {
 	tabs := m.renderTabs()
 
 	totalWidth := max(60, m.width-4)
+	compact := totalWidth < 96 && m.height < 32
+	panelBudget := m.editorRowBudget(compact)
+
 	var body string
-	if totalWidth >= 96 {
+	switch {
+	case totalWidth >= 96:
 		leftWidth := totalWidth*58/100 - 1
 		rightWidth := totalWidth - leftWidth - 2
-		left := m.renderEditorPanel(leftWidth)
+		left := m.renderEditorPanel(leftWidth, panelBudget)
 		right := renderPreviewPanel(m.cfg, m.preview, m.previewMode, rightWidth, th)
 		body = lipgloss.JoinHorizontal(lipgloss.Top, left, "  ", right)
-	} else {
-		left := m.renderEditorPanel(totalWidth)
+	case compact:
+		if m.showPreviewPane {
+			body = renderPreviewPanel(m.cfg, m.preview, m.previewMode, totalWidth, th)
+		} else {
+			body = m.renderEditorPanel(totalWidth, panelBudget)
+		}
+	default:
+		left := m.renderEditorPanel(totalWidth, panelBudget)
 		right := renderPreviewPanel(m.cfg, m.preview, m.previewMode, totalWidth, th)
 		body = lipgloss.JoinVertical(lipgloss.Left, left, "", right)
 	}
@@ -60,24 +70,64 @@ func (m Model) renderTabs() string {
 	return m.th.tabBar.Render(lipgloss.JoinHorizontal(lipgloss.Top, rendered...))
 }
 
-func (m Model) renderEditorPanel(width int) string {
+func (m Model) editorRowBudget(compact bool) int {
+	// Outer vertical padding (2) + header (1) + tab bar with margins (4) + panel border/padding (4) + footer/help (3) + scroll indicators (2).
+	chrome := 16
+	if m.statusKind != statusNone {
+		chrome += 2
+	}
+	if !compact && m.width-4 < 96 {
+		// Stacked layout includes the preview panel below the editor.
+		chrome += 13
+	}
+	return max(3, m.height-chrome)
+}
+
+func visibleWindow(total, cursor, maxRows int) (int, int) {
+	if total <= maxRows {
+		return 0, total
+	}
+	start := cursor - maxRows/2
+	if start < 0 {
+		start = 0
+	}
+	if start+maxRows > total {
+		start = total - maxRows
+	}
+	return start, start + maxRows
+}
+
+func (m Model) renderEditorPanel(width, rowBudget int) string {
 	var content string
 	switch m.mode {
 	case modeEditList, modeEditListItem:
-		content = m.renderListEditor(width - 6)
+		content = m.renderListEditor(width-6, rowBudget)
 	case modeEditButtons, modeEditButtonLabel, modeEditButtonURL:
 		content = m.renderButtonsEditor(width - 6)
 	case modeBrowse, modeEditText, modeConfirmQuit:
-		content = m.renderFieldList(width - 6)
+		content = m.renderFieldList(width-6, rowBudget)
 	}
 	return m.th.panel.Width(width).Render(content)
 }
 
-func (m Model) renderFieldList(innerWidth int) string {
+func (m Model) renderFieldList(innerWidth, rowBudget int) string {
 	fields := fieldsForTab(m.activeTab)
-	lines := make([]string, 0, len(fields)+6)
 
-	for i, f := range fields {
+	// Reserve lines for field description (+ wrapped vars hint on Templates tab).
+	reserved := 2
+	if m.activeTab == tabTemplates {
+		reserved += 3
+	}
+	maxFieldRows := max(1, rowBudget-reserved)
+	start, end := visibleWindow(len(fields), m.fieldCursor, maxFieldRows)
+
+	lines := make([]string, 0, (end-start)+6)
+	if start > 0 {
+		lines = append(lines, m.th.muted.Render(fmt.Sprintf("  ↑ %d more above", start)))
+	}
+
+	for i := start; i < end; i++ {
+		f := fields[i]
 		selected := i == m.fieldCursor
 		cursor := "  "
 		labelStyle := m.th.rowLabel
@@ -89,6 +139,10 @@ func (m Model) renderFieldList(innerWidth int) string {
 		label := labelStyle.Render(padRight(f.label, 23))
 		val := m.formatFieldValue(f, selected)
 		lines = append(lines, cursor+label+" "+val)
+	}
+
+	if end < len(fields) {
+		lines = append(lines, m.th.muted.Render(fmt.Sprintf("  ↓ %d more below", len(fields)-end)))
 	}
 
 	if m.fieldCursor >= 0 && m.fieldCursor < len(fields) {
@@ -130,7 +184,7 @@ func (m Model) formatFieldValue(f fieldSpec, selected bool) string {
 	return ""
 }
 
-func (m Model) renderListEditor(innerWidth int) string {
+func (m Model) renderListEditor(innerWidth, rowBudget int) string {
 	f := fieldsForTab(m.activeTab)[m.fieldCursor]
 	items := f.getList(&m.cfg)
 
@@ -143,7 +197,17 @@ func (m Model) renderListEditor(innerWidth int) string {
 	if len(items) == 0 {
 		lines = append(lines, m.th.muted.Render("  (no patterns configured)"))
 	} else {
-		for i, item := range items {
+		reserved := 3
+		if m.mode == modeEditListItem {
+			reserved += 2
+		}
+		maxItemRows := max(1, rowBudget-reserved)
+		start, end := visibleWindow(len(items), m.listCursor, maxItemRows)
+		if start > 0 {
+			lines = append(lines, m.th.muted.Render(fmt.Sprintf("  ↑ %d more above", start)))
+		}
+		for i := start; i < end; i++ {
+			item := items[i]
 			cursor := "  "
 			style := m.th.rowValue
 			if i == m.listCursor {
@@ -151,6 +215,9 @@ func (m Model) renderListEditor(innerWidth int) string {
 				style = m.th.rowLabelAct
 			}
 			lines = append(lines, cursor+style.Render(item))
+		}
+		if end < len(items) {
+			lines = append(lines, m.th.muted.Render(fmt.Sprintf("  ↓ %d more below", len(items)-end)))
 		}
 	}
 
@@ -226,15 +293,17 @@ func (m Model) renderHelp() string {
 	case modeConfirmQuit:
 		return strings.Join([]string{k("ctrl+s", "save & quit"), k("q", "discard"), k("esc", "cancel")}, "   ")
 	case modeBrowse:
-		return strings.Join([]string{
+		items := []string{
 			k("↑/↓", "move"),
 			k("tab/1-4", "section"),
 			k("enter", "edit/toggle"),
 			k("p", "preview"),
-			k("r", "reset"),
-			k("ctrl+s", "save"),
-			k("q", "quit"),
-		}, "   ")
+		}
+		if m.width-4 < 96 && m.height < 32 {
+			items = append(items, k("v", "toggle view"))
+		}
+		items = append(items, k("r", "reset"), k("ctrl+s", "save"), k("q", "quit"))
+		return strings.Join(items, "   ")
 	}
 	return ""
 }

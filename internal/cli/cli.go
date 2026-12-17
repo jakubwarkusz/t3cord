@@ -205,15 +205,6 @@ func handleConfig(ctx context.Context, version, configPath string) error {
 			if saveErr := config.Save(updated, configPath); saveErr != nil {
 				return "", saveErr
 			}
-			st := service.QueryAutostartStatus(ctx)
-			if st.Running {
-				exePath, exeErr := resolveExecutablePath()
-				if exeErr == nil {
-					if _, restartErr := service.InstallAutostart(ctx, exePath, configPath); restartErr == nil {
-						return "Saved config and restarted background service.", nil
-					}
-				}
-			}
 			return "Saved config to " + configPath, nil
 		},
 	})
@@ -346,7 +337,9 @@ func handleStart(ctx context.Context, ui styler, version, configPath, clientIDOv
 	}
 
 	runner := service.NewRunner(service.RunnerOptions{
-		Config: cfg,
+		Config:           cfg,
+		ConfigPath:       configPath,
+		ClientIDOverride: clientIDOverride,
 		OnLog: func(message string) {
 			if dashboard != nil {
 				dashboard.setLog(message)

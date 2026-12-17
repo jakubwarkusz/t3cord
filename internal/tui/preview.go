@@ -157,9 +157,9 @@ func renderPreviewPanel(cfg config.Config, data PreviewData, mode previewMode, w
 			dot = th.muted.Render("○ idle")
 		}
 
-		title := activity.Assets.LargeText
-		if title == "" {
-			title = "T3 Code"
+		title := "T3 Code"
+		if activity.Assets != nil && activity.Assets.LargeText != "" {
+			title = activity.Assets.LargeText
 		}
 		bodyLines = append(bodyLines, th.cardTitle.Render(title)+"  "+dot)
 		if activity.Details != "" {
@@ -174,15 +174,17 @@ func renderPreviewPanel(cfg config.Config, data PreviewData, mode previewMode, w
 		}
 
 		var meta []string
-		if activity.Assets.LargeImage != "" {
-			meta = append(meta, "icon: "+activity.Assets.LargeImage)
-		}
-		if activity.Assets.SmallImage != "" {
-			badge := activity.Assets.SmallImage
-			if activity.Assets.SmallText != "" {
-				badge += " (" + activity.Assets.SmallText + ")"
+		if activity.Assets != nil {
+			if activity.Assets.LargeImage != "" {
+				meta = append(meta, "icon: "+activity.Assets.LargeImage)
 			}
-			meta = append(meta, "badge: "+badge)
+			if activity.Assets.SmallImage != "" {
+				badge := activity.Assets.SmallImage
+				if activity.Assets.SmallText != "" {
+					badge += " (" + activity.Assets.SmallText + ")"
+				}
+				meta = append(meta, "badge: "+badge)
+			}
 		}
 		if len(meta) > 0 {
 			bodyLines = append(bodyLines, "", th.cardMeta.Render(strings.Join(meta, " · ")))

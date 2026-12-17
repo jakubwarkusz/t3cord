@@ -104,13 +104,13 @@ func fieldsForTab(tab tabID) []fieldSpec {
 			},
 			{
 				label:       "Idle Timeout (ms)",
-				description: "Clear Discord presence after this many ms of inactivity (0 disables).",
+				description: "Clear Discord presence after this many ms of inactivity (0 disables, min 60000).",
 				kind:        kindInt,
 				getString:   func(c *config.Config) string { return strconv.Itoa(c.IdleTimeoutMs) },
 				setString: func(c *config.Config, v string) error {
 					n, err := strconv.Atoi(strings.TrimSpace(v))
-					if err != nil || n < 0 {
-						return errors.New("idleTimeoutMs must be an integer >= 0")
+					if err != nil || n < 0 || (n > 0 && n < 60_000) {
+						return errors.New("idleTimeoutMs must be 0 (disabled) or >= 60000")
 					}
 					c.IdleTimeoutMs = n
 					return nil
