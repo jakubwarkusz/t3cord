@@ -127,7 +127,7 @@ func Parse(data []byte) (Config, error) {
 	if cfg.PollIntervalMs < 1_000 {
 		cfg.PollIntervalMs = defaults.PollIntervalMs
 	}
-	if cfg.IdleTimeoutMs < 60_000 {
+	if cfg.IdleTimeoutMs < 0 || (cfg.IdleTimeoutMs > 0 && cfg.IdleTimeoutMs < 60_000) {
 		cfg.IdleTimeoutMs = defaults.IdleTimeoutMs
 	}
 	if cfg.Privacy.HiddenProjects == nil {
@@ -162,13 +162,15 @@ func Load(path string) (Config, error) {
 	return Parse(data)
 }
 
-// Save writes cfg as formatted JSON to path, creating parent directories when needed.
+// Save writes cfg as formatted JSON to path atomically, preserving symlinks and creating parent directories when needed.
 func Save(cfg Config, path string) error {
 	if path == "" {
 		path = DefaultConfigPath()
 	}
 
-	if err := os.MkdirAll(filepath.Dir(path), 0o750); err != nil {
+	targetPath := resolveSaveTarget(path)
+	dir := filepath.Dir(targetPath)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return fmt.Errorf("create config directory: %w", err)
 	}
 
@@ -178,10 +180,63 @@ func Save(cfg Config, path string) error {
 	}
 	encoded = append(encoded, '\n')
 
-	if err := os.WriteFile(path, encoded, 0o600); err != nil {
-		return fmt.Errorf("write config %q: %w", path, err)
+	tmp, err := os.CreateTemp(dir, ".t3cord-config-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp config in %q: %w", dir, err)
+	}
+	tmpPath := tmp.Name()
+	cleanupTmp := func() {
+		if rmErr := os.Remove(tmpPath); rmErr != nil {
+			return
+		}
+	}
+	closeTmp := func() {
+		if closeErr := tmp.Close(); closeErr != nil {
+			return
+		}
+	}
+
+	if err := tmp.Chmod(0o600); err != nil {
+		closeTmp()
+		cleanupTmp()
+		return fmt.Errorf("chmod temp config %q: %w", tmpPath, err)
+	}
+	if _, err := tmp.Write(encoded); err != nil {
+		closeTmp()
+		cleanupTmp()
+		return fmt.Errorf("write temp config %q: %w", tmpPath, err)
+	}
+	if err := tmp.Sync(); err != nil {
+		closeTmp()
+		cleanupTmp()
+		return fmt.Errorf("sync temp config %q: %w", tmpPath, err)
+	}
+	if err := tmp.Close(); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("close temp config %q: %w", tmpPath, err)
+	}
+	if err := os.Rename(tmpPath, targetPath); err != nil {
+		cleanupTmp()
+		return fmt.Errorf("replace config %q: %w", targetPath, err)
 	}
 	return nil
+}
+
+func resolveSaveTarget(path string) string {
+	info, err := os.Lstat(path)
+	if err != nil || info.Mode()&os.ModeSymlink == 0 {
+		return path
+	}
+	if resolved, evalErr := filepath.EvalSymlinks(path); evalErr == nil {
+		return resolved
+	}
+	if linkTarget, readErr := os.Readlink(path); readErr == nil {
+		if !filepath.IsAbs(linkTarget) {
+			return filepath.Join(filepath.Dir(path), linkTarget)
+		}
+		return linkTarget
+	}
+	return path
 }
 
 func filterNonEmpty(items []string) []string {

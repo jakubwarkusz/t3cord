@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -66,6 +67,7 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 
 	want := config.Default()
 	want.Privacy.ScratchProjectLabel = "Sandbox"
+	want.IdleTimeoutMs = 0
 	if saveErr := config.Save(want, path); saveErr != nil {
 		t.Fatalf("Save() error = %v", saveErr)
 	}
@@ -76,5 +78,46 @@ func TestSaveAndLoadRoundTrip(t *testing.T) {
 	}
 	if got.Privacy.ScratchProjectLabel != "Sandbox" {
 		t.Fatalf("ScratchProjectLabel = %q, want Sandbox", got.Privacy.ScratchProjectLabel)
+	}
+	if got.IdleTimeoutMs != 0 {
+		t.Fatalf("IdleTimeoutMs = %d, want 0 (disabled)", got.IdleTimeoutMs)
+	}
+}
+
+func TestSavePreservesSymlink(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	target := filepath.Join(dir, "dotfiles", "config.json")
+	link := filepath.Join(dir, "config.json")
+
+	initial := config.Default()
+	if err := config.Save(initial, target); err != nil {
+		t.Fatalf("Save(target) error = %v", err)
+	}
+	if err := os.Symlink(target, link); err != nil {
+		t.Fatalf("Symlink() error = %v", err)
+	}
+
+	updated := initial
+	updated.Privacy.ScratchProjectLabel = "Linked"
+	if err := config.Save(updated, link); err != nil {
+		t.Fatalf("Save(link) error = %v", err)
+	}
+
+	info, err := os.Lstat(link)
+	if err != nil {
+		t.Fatalf("Lstat(link) error = %v", err)
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		t.Fatalf("expected %q to remain a symlink after Save", link)
+	}
+
+	loaded, err := config.Load(target)
+	if err != nil {
+		t.Fatalf("Load(target) error = %v", err)
+	}
+	if loaded.Privacy.ScratchProjectLabel != "Linked" {
+		t.Fatalf("target ScratchProjectLabel = %q, want Linked", loaded.Privacy.ScratchProjectLabel)
 	}
 }

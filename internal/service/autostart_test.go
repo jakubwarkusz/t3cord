@@ -27,7 +27,9 @@ func TestAutostartRenderers(t *testing.T) {
 	}
 
 	vbs := service.RenderWindowsLauncherVBS(`C:\t3cord\t3cord.exe`, `C:\Users\test\.config\t3cord\config.json`)
-	if !strings.Contains(vbs, `CreateObject("WScript.Shell")`) || !strings.Contains(vbs, `, 0, False`) {
+	if !strings.Contains(vbs, `CreateObject("WScript.Shell")`) ||
+		!strings.Contains(vbs, `start --daemon --config`) ||
+		!strings.Contains(vbs, `, 0, False`) {
 		t.Fatalf("vbs launcher invalid: %s", vbs)
 	}
 }

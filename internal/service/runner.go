@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -24,16 +25,24 @@ const (
 
 // RunnerOptions configures a background Runner instance.
 type RunnerOptions struct {
-	Config     config.Config
-	OnLog      func(message string)
-	OnActivity func(activity *discord.Activity)
+	Config           config.Config
+	ConfigPath       string
+	ClientIDOverride string
+	ManagedDaemon    bool
+	OnLog            func(message string)
+	OnActivity       func(activity *discord.Activity)
 }
 
 // Runner watches T3 Code's SQLite WAL and publishes live Discord Rich Presence updates.
 type Runner struct {
-	cfg        config.Config
-	onLog      func(string)
-	onActivity func(*discord.Activity)
+	cfg              config.Config
+	configPath       string
+	clientIDOverride string
+	managedDaemon    bool
+	configMtimeNs    int64
+	configSize       int64
+	onLog            func(string)
+	onActivity       func(*discord.Activity)
 
 	client      *discord.Client
 	session     *SessionTracker
@@ -47,10 +56,23 @@ type Runner struct {
 
 // NewRunner constructs a Runner from opts.
 func NewRunner(opts RunnerOptions) *Runner {
+	var cfgMtime, cfgSize int64
+	if opts.ConfigPath != "" {
+		if info, err := os.Stat(opts.ConfigPath); err == nil {
+			cfgMtime = info.ModTime().UnixNano()
+			cfgSize = info.Size()
+		}
+	}
+
 	return &Runner{
-		cfg:        opts.Config,
-		onLog:      opts.OnLog,
-		onActivity: opts.OnActivity,
+		cfg:              opts.Config,
+		configPath:       opts.ConfigPath,
+		clientIDOverride: opts.ClientIDOverride,
+		managedDaemon:    opts.ManagedDaemon,
+		configMtimeNs:    cfgMtime,
+		configSize:       cfgSize,
+		onLog:            opts.OnLog,
+		onActivity:       opts.OnActivity,
 		client: discord.NewClient(discord.ClientOptions{
 			ClientID: opts.Config.ClientID,
 			OnLog:    opts.OnLog,
@@ -67,31 +89,73 @@ func (r *Runner) Run(ctx context.Context) error {
 	}
 
 	defer r.cleanup()
+	if runtime.GOOS == "windows" && r.managedDaemon {
+		pidPath := WindowsPIDPath(os.Getenv)
+		own := daemonIdentity{
+			PID:          os.Getpid(),
+			CreationTime: currentWindowsProcessCreationTime(),
+		}
+		writeDaemonIdentity(pidPath, own)
+		defer removeDaemonIdentity(pidPath, own)
+	}
 
 	r.syncOnce(ctx)
 
-	pollInterval := time.Duration(r.cfg.PollIntervalMs) * time.Millisecond
-	ticker := time.NewTicker(pollInterval)
+	currentPollMs := r.cfg.PollIntervalMs
+	ticker := time.NewTicker(time.Duration(currentPollMs) * time.Millisecond)
 	defer ticker.Stop()
 
+	watchedDir := r.cfg.T3UserDataDir
 	watcher, watchEvents := r.startWalWatcher()
-	if watcher != nil {
-		defer func() {
-			if err := watcher.Close(); err != nil {
+	defer func() {
+		if watcher != nil {
+			if closeErr := watcher.Close(); closeErr != nil {
 				return
 			}
-		}()
-	}
+		}
+	}()
 
 	var debounceTimer *time.Timer
 	var debounceCh <-chan time.Time
 
+	stopDebounce := func() {
+		if debounceTimer != nil {
+			if !debounceTimer.Stop() {
+				select {
+				case <-debounceTimer.C:
+				default:
+				}
+			}
+			debounceTimer = nil
+		}
+		debounceCh = nil
+	}
+
+	syncAndReconcile := func() {
+		r.syncOnce(ctx)
+		if r.cfg.PollIntervalMs != currentPollMs && r.cfg.PollIntervalMs >= 1_000 {
+			currentPollMs = r.cfg.PollIntervalMs
+			ticker.Reset(time.Duration(currentPollMs) * time.Millisecond)
+		}
+		if r.cfg.T3UserDataDir != watchedDir {
+			stopDebounce()
+			if watcher != nil {
+				if closeErr := watcher.Close(); closeErr != nil {
+					watcher = nil
+				}
+			}
+			watcher, watchEvents = r.startWalWatcher()
+			watchedDir = r.cfg.T3UserDataDir
+		}
+	}
+
 	for {
 		select {
 		case <-ctx.Done():
+			stopDebounce()
 			return nil
 		case <-ticker.C:
-			r.syncOnce(ctx)
+			syncAndReconcile()
 		case ev, ok := <-watchEvents:
 			if !ok {
 				watchEvents = nil
@@ -120,7 +184,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		case <-debounceCh:
 			debounceCh = nil
 			debounceTimer = nil
-			r.syncOnce(ctx)
+			syncAndReconcile()
 		}
 	}
 }
@@ -213,11 +277,72 @@ func (r *Runner) isT3Active(ctx context.Context, nowMs int64) bool {
 	return r.lastProcRun
 }
 
+func (r *Runner) reloadConfigIfChanged() {
+	if r.configPath == "" {
+		return
+	}
+	info, err := os.Stat(r.configPath)
+	if err != nil {
+		return
+	}
+	mtimeNs := info.ModTime().UnixNano()
+	size := info.Size()
+	// Skip transient empty/truncated files so non-atomic external writes never fall back to
+	// default config and temporarily disable privacy masking.
+	if size == 0 {
+		return
+	}
+	if mtimeNs == r.configMtimeNs && size == r.configSize {
+		return
+	}
+
+	raw, readErr := os.ReadFile(r.configPath)
+	if readErr != nil || len(strings.TrimSpace(string(raw))) == 0 {
+		return
+	}
+
+	updated, loadErr := config.Parse(raw)
+	if loadErr != nil {
+		return
+	}
+	if r.clientIDOverride != "" {
+		updated.ClientID = r.clientIDOverride
+	}
+
+	r.configMtimeNs = mtimeNs
+	r.configSize = size
+
+	if updated.ClientID != r.cfg.ClientID && strings.TrimSpace(updated.ClientID) != "" {
+		r.client.ClearActivity()
+		r.client.Disconnect()
+		r.client = discord.NewClient(discord.ClientOptions{
+			ClientID: updated.ClientID,
+			OnLog:    r.onLog,
+		})
+	}
+	if updated.T3UserDataDir != r.cfg.T3UserDataDir {
+		r.closeDB()
+		r.usage.Clear()
+	}
+	if updated.PollIntervalMs != r.cfg.PollIntervalMs {
+		r.session.SetPollInterval(updated.PollIntervalMs)
+	}
+
+	r.cfg = updated
+	if r.onLog != nil {
+		r.onLog("Reloaded config from " + r.configPath)
+	}
+}
+
 func (r *Runner) syncOnce(ctx context.Context) {
 	nowMs := time.Now().UnixMilli()
+	// Evaluate the just-completed gap under the previous polling schedule before applying
+	// any reloaded pollIntervalMs so shortening the interval does not falsely reset the session.
 	if slept := r.session.Tick(nowMs); slept {
 		r.lastProcAt = 0
 	}
+
+	r.reloadConfigIfChanged()
 
 	if !r.isT3Active(ctx, nowMs) {
 		r.session.SetActive(false, nowMs)

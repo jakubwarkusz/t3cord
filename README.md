@@ -63,6 +63,7 @@ t3cord service install
 | Command                    | What it does                                                                                                   |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------- |
 | `t3cord init [--yes]`      | Interactive setup wizard for `~/.config/t3cord/config.json` (pass `--yes` or `--client-id` to skip prompts).   |
+| `t3cord config`            | Interactive TUI config editor with live Discord Rich Presence preview.                                         |
 | `t3cord preview [--json]`  | Preview the current Discord Rich Presence card (or raw JSON with `--json`) without connecting to Discord.      |
 | `t3cord doctor`            | Checks binary version, T3 Code database, usage cache, Discord IPC socket, and autostart service health.        |
 | `t3cord start`             | Watches T3 Code's SQLite WAL and syncs presence over local Discord IPC (live dashboard in interactive TTY).    |
