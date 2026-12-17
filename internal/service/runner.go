@@ -40,6 +40,7 @@ type Runner struct {
 	usage       sources.UsageReader
 	remotes     sources.GitRemoteResolver
 	db          *sql.DB
+	dbFile      os.FileInfo
 	lastProcAt  int64
 	lastProcRun bool
 }
@@ -131,12 +132,12 @@ func (r *Runner) cleanup() {
 }
 
 func (r *Runner) closeDB() {
-	if r.db != nil {
-		if err := r.db.Close(); err != nil {
-			r.db = nil
+	db := r.db
+	r.db, r.dbFile = nil, nil
+	if db != nil {
+		if err := db.Close(); err != nil {
 			return
 		}
-		r.db = nil
 	}
 }
 
@@ -158,17 +159,19 @@ func (r *Runner) startWalWatcher() (*fsnotify.Watcher, <-chan fsnotify.Event) {
 }
 
 func (r *Runner) readState(ctx context.Context) *sources.StateSnapshot {
-	if _, err := os.Stat(sources.DatabasePath(r.cfg.T3UserDataDir)); err != nil {
+	info, err := os.Stat(sources.DatabasePath(r.cfg.T3UserDataDir))
+	if err != nil {
 		r.closeDB()
 		return nil
 	}
+	if r.db != nil && !os.SameFile(info, r.dbFile) {
+		r.closeDB()
+	}
 
 	if r.db == nil {
-		db, err := sources.OpenReadOnly(r.cfg.T3UserDataDir)
-		if err != nil {
+		if openErr := r.openDB(info); openErr != nil {
 			return nil
 		}
-		r.db = db
 	}
 
 	snap, err := sources.ReadStateFromDB(ctx, r.db)
@@ -177,11 +180,9 @@ func (r *Runner) readState(ctx context.Context) *sources.StateSnapshot {
 	}
 
 	r.closeDB()
-	db, reopenErr := sources.OpenReadOnly(r.cfg.T3UserDataDir)
-	if reopenErr != nil {
+	if reopenErr := r.openDB(info); reopenErr != nil {
 		return nil
 	}
-	r.db = db
 
 	snap, err = sources.ReadStateFromDB(ctx, r.db)
 	if err != nil {
@@ -189,6 +190,15 @@ func (r *Runner) readState(ctx context.Context) *sources.StateSnapshot {
 		return nil
 	}
 	return snap
+}
+
+func (r *Runner) openDB(info os.FileInfo) error {
+	db, err := sources.OpenReadOnly(r.cfg.T3UserDataDir)
+	if err != nil {
+		return err
+	}
+	r.db, r.dbFile = db, info
+	return nil
 }
 
 func (r *Runner) isT3Active(ctx context.Context, nowMs int64) bool {
@@ -225,7 +235,7 @@ func (r *Runner) syncOnce(ctx context.Context) {
 	}
 
 	sessionStartMs := r.session.SessionStartMs(nowMs)
-	usageSnap := r.usage.Read(r.cfg.T3UserDataDir, sessionStartMs, nowMs)
+	usageSnap := r.usage.ReadFromDB(ctx, r.db, r.cfg.T3UserDataDir, sessionStartMs, nowMs)
 
 	repoURL := ""
 	if r.cfg.Templates.ShowRepositoryButton && state.ActiveProject != nil {

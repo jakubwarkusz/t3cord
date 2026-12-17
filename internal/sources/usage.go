@@ -2,12 +2,16 @@ package sources
 
 import (
 	"bufio"
+	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
+	"maps"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -41,7 +45,9 @@ type UsageCacheDocument struct {
 
 // UsageCacheFileEntry holds compact per-turn token tuples inside a usage cache file.
 type UsageCacheFileEntry struct {
-	Records [][]any `json:"r"`
+	Provider    string  `json:"p"`
+	Records     [][]any `json:"r"`
+	TailRecords [][]any `json:"t"`
 }
 
 // ModelRateEntry holds per-token pricing in USD from usage-model-rates.json.
@@ -53,14 +59,26 @@ type ModelRateEntry struct {
 }
 
 type usageTurn struct {
-	ts         int64
-	modelIdx   int
-	modelName  string
-	input      int64
-	cacheRead  int64
-	cacheWrite int64
-	output     int64
-	reasoning  int64
+	ts           int64
+	modelIdx     int
+	modelName    string
+	sessionIdx   int
+	sessionID    string
+	nativeTurnID string
+	input        int64
+	cacheRead    int64
+	cacheWrite   int64
+	output       int64
+	reasoning    int64
+}
+
+func (t usageTurn) total() int64 {
+	return t.input + t.cacheRead + t.cacheWrite + t.output + t.reasoning
+}
+
+func (t *usageTurn) splitCodexOutput() {
+	t.reasoning = min(t.output, t.reasoning)
+	t.output -= t.reasoning
 }
 
 type fileStatKey struct {
@@ -69,19 +87,29 @@ type fileStatKey struct {
 	size    int64
 }
 
+type usageSourceKeys struct {
+	scan        fileStatKey
+	antigravity fileStatKey
+	rates       fileStatKey
+}
+
 type cachedUsageEntry struct {
-	scan           fileStatKey
-	antigravity    fileStatKey
-	ratesMtimeNs   int64
-	dayKey         int
+	keys           usageSourceKeys
+	codex          *cachedCodexUsage
+	dayStartMs     int64
 	sessionStartMs int64
+	fileCutoffMs   int64
+	fileTurns      []usageTurn
+	rateModels     map[string]struct{}
+	rates          map[string]ModelRateEntry
 	snapshot       UsageSnapshot
 }
 
-// UsageReader caches aggregated usage snapshots by file mtime, size, local day, and session start.
+// UsageReader caches usage snapshots while the inputs and aggregation windows are unchanged.
 type UsageReader struct {
 	mu    sync.Mutex
 	entry *cachedUsageEntry
+	codex *cachedCodexUsage
 }
 
 var (
@@ -140,85 +168,112 @@ func statFileKey(path string) fileStatKey {
 	}
 }
 
-// Read returns token and cost totals from T3 Code's local usage caches, reusing cached aggregates when unchanged.
-func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
-	scanKey := statFileKey(FindLatestUsageCacheFile(userDataDir))
-	agKey := statFileKey(FindLatestAntigravityUsageCacheFile(userDataDir))
+// Read returns token and cost totals from T3 Code's usage caches and Codex turn data.
+func (r *UsageReader) Read(ctx context.Context, userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
+	return r.read(ctx, nil, userDataDir, sessionStartMs, nowMs)
+}
 
-	sourceFile := scanKey.path
-	if sourceFile == "" {
-		sourceFile = agKey.path
-	}
-	if sourceFile == "" {
-		return UsageSnapshot{}
-	}
+// ReadFromDB returns usage totals using the caller's open database for Codex turns.
+// It limits SQLite refreshes while the same database and cutoff window are in use.
+func (r *UsageReader) ReadFromDB(ctx context.Context, db *sql.DB, userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
+	return r.read(ctx, db, userDataDir, sessionStartMs, nowMs)
+}
 
-	ratesPath := filepath.Join(userDataDir, "usage-model-rates.json")
-	var ratesMtimeNs int64 = -1
-	if ratesInfo, statErr := os.Stat(ratesPath); statErr == nil {
-		ratesMtimeNs = ratesInfo.ModTime().UnixNano()
-	}
-
-	dayKey := localDayKey(nowMs)
-
+func (r *UsageReader) read(ctx context.Context, db *sql.DB, userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
 	r.mu.Lock()
-	if r.entry != nil &&
-		r.entry.scan == scanKey &&
-		r.entry.antigravity == agKey &&
-		r.entry.ratesMtimeNs == ratesMtimeNs &&
-		r.entry.dayKey == dayKey &&
-		r.entry.sessionStartMs == sessionStartMs {
-		snap := r.entry.snapshot
-		r.mu.Unlock()
-		return snap
-	}
-	r.mu.Unlock()
+	defer r.mu.Unlock()
 
-	startOfDayMs := startOfLocalDayMs(nowMs)
-	minCutoffMs := min(startOfDayMs, sessionStartMs)
-
-	var turns []usageTurn
-	if scanKey.path != "" && scanKey.size > 0 {
-		if scanTurns, err := streamUsageCache(scanKey.path, "models", "files", "r", minCutoffMs); err == nil {
-			turns = append(turns, scanTurns...)
-		}
+	keys := usageSourceKeys{
+		scan:        statFileKey(FindLatestUsageCacheFile(userDataDir)),
+		antigravity: statFileKey(FindLatestAntigravityUsageCacheFile(userDataDir)),
+		rates:       statFileKey(filepath.Join(userDataDir, "usage-model-rates.json")),
 	}
-	if agKey.path != "" && agKey.size > 0 {
-		if agTurns, err := streamUsageCache(agKey.path, "strings", "databases", "c", minCutoffMs); err == nil {
-			turns = append(turns, agTurns...)
-		}
+	dayStartMs := startOfLocalDayMs(nowMs)
+	cutoffMs := min(dayStartMs, sessionStartMs)
+	codex := r.readCodexUsage(ctx, db, userDataDir, cutoffMs, nowMs)
+	previous := r.entry
+	if previous != nil && previous.keys == keys && previous.codex == codex &&
+		previous.dayStartMs == dayStartMs && previous.sessionStartMs == sessionStartMs {
+		return previous.snapshot
 	}
 
-	var rates map[string]ModelRateEntry
-	if ratesMtimeNs >= 0 && len(turns) > 0 {
-		needed := collectNeededModels(turns)
-		if len(needed) > 0 {
-			if loaded, loadErr := streamModelRates(ratesPath, needed); loadErr == nil {
-				rates = loaded
+	fileCutoffMs := cutoffMs
+	var dbTurns []codexUsageTurn
+	if codex != nil {
+		dbTurns = codex.turnsSince(cutoffMs)
+		for _, turn := range dbTurns {
+			if turn.startMs > 0 {
+				// Requests before midnight can be part of a turn completed today.
+				fileCutoffMs = min(fileCutoffMs, turn.startMs)
 			}
 		}
 	}
 
-	snap := aggregateTurns(turns, rates, startOfDayMs, sessionStartMs, sourceFile)
+	var fileTurns []usageTurn
+	if previous != nil && previous.keys.scan == keys.scan && previous.keys.antigravity == keys.antigravity &&
+		previous.fileCutoffMs == fileCutoffMs {
+		fileTurns = previous.fileTurns
+	} else {
+		fileTurns = readUsageCacheTurns(keys, fileCutoffMs)
+	}
 
-	r.mu.Lock()
+	sourceFile := keys.scan.path
+	if sourceFile == "" {
+		sourceFile = keys.antigravity.path
+	}
+	turns := fileTurns
+	if len(dbTurns) > 0 {
+		turns = mergeCodexUsageTurns(fileTurns, dbTurns)
+		if len(fileTurns) == 0 {
+			sourceFile = DatabasePath(userDataDir)
+		}
+	}
+
+	var rates map[string]ModelRateEntry
+	rateModels := collectNeededModels(turns)
+	if previous != nil && previous.keys.rates == keys.rates && maps.Equal(previous.rateModels, rateModels) {
+		rates = previous.rates
+	} else if keys.rates.size > 0 && len(rateModels) > 0 {
+		if loaded, err := streamModelRates(keys.rates.path, rateModels); err == nil {
+			rates = loaded
+		}
+	}
+
+	snap := aggregateTurns(turns, rates, dayStartMs, sessionStartMs, sourceFile)
 	r.entry = &cachedUsageEntry{
-		scan:           scanKey,
-		antigravity:    agKey,
-		ratesMtimeNs:   ratesMtimeNs,
-		dayKey:         dayKey,
+		keys:           keys,
+		codex:          codex,
+		dayStartMs:     dayStartMs,
 		sessionStartMs: sessionStartMs,
+		fileCutoffMs:   fileCutoffMs,
+		fileTurns:      fileTurns,
+		rateModels:     rateModels,
+		rates:          rates,
 		snapshot:       snap,
 	}
-	r.mu.Unlock()
-
 	return snap
 }
 
-// Clear resets the cached snapshot.
+func readUsageCacheTurns(keys usageSourceKeys, cutoffMs int64) []usageTurn {
+	var turns []usageTurn
+	if keys.scan.size > 0 {
+		if scanTurns, err := streamUsageCache(keys.scan.path, "models", "files", cutoffMs, "r", "t"); err == nil {
+			turns = scanTurns
+		}
+	}
+	if keys.antigravity.size > 0 {
+		if agTurns, err := streamUsageCache(keys.antigravity.path, "strings", "databases", cutoffMs, "c"); err == nil {
+			turns = append(turns, agTurns...)
+		}
+	}
+	return turns
+}
+
+// Clear resets the cached snapshot and SQLite turns.
 func (r *UsageReader) Clear() {
 	r.mu.Lock()
 	r.entry = nil
+	r.codex = nil
 	r.mu.Unlock()
 }
 
@@ -236,7 +291,7 @@ func AggregateUsageDocument(
 
 	var turns []usageTurn
 	for _, fileEntry := range cacheDoc.Files {
-		for _, rec := range fileEntry.Records {
+		for _, rec := range slices.Concat(fileEntry.Records, fileEntry.TailRecords) {
 			if len(rec) < 8 {
 				continue
 			}
@@ -245,7 +300,7 @@ func AggregateUsageDocument(
 				continue
 			}
 			modelIdx := int(toNonNegInt64(rec[1]))
-			turns = append(turns, usageTurn{
+			turn := usageTurn{
 				ts:         ts,
 				modelIdx:   modelIdx,
 				modelName:  models[modelIdx],
@@ -254,7 +309,11 @@ func AggregateUsageDocument(
 				cacheWrite: toNonNegInt64(rec[5]),
 				output:     toNonNegInt64(rec[6]),
 				reasoning:  toNonNegInt64(rec[7]),
-			})
+			}
+			if fileEntry.Provider == "codex" {
+				turn.splitCodexOutput()
+			}
+			turns = append(turns, turn)
 		}
 	}
 
@@ -317,7 +376,7 @@ func aggregateTurns(
 	}
 }
 
-func streamUsageCache(path, modelsKey, entriesKey, recordsKey string, minCutoffMs int64) ([]usageTurn, error) {
+func streamUsageCache(path, modelsKey, entriesKey string, minCutoffMs int64, recordKeys ...string) ([]usageTurn, error) {
 	f, err := os.Open(path) //nolint:gosec // local T3 userdata cache path
 	if err != nil {
 		return nil, err
@@ -334,6 +393,7 @@ func streamUsageCache(path, modelsKey, entriesKey, recordsKey string, minCutoffM
 	}
 
 	models := make(map[int]string)
+	var sessions []string
 	var turns []usageTurn
 
 	for dec.More() {
@@ -353,8 +413,12 @@ func streamUsageCache(path, modelsKey, entriesKey, recordsKey string, minCutoffM
 				return nil, err
 			}
 			models = parseModelsMap(raw)
+		case "sessions":
+			if err := dec.Decode(&sessions); err != nil {
+				return nil, err
+			}
 		case entriesKey:
-			if err := streamUsageEntries(dec, recordsKey, minCutoffMs, &turns); err != nil {
+			if err := streamUsageEntries(dec, recordKeys, minCutoffMs, &turns); err != nil {
 				return nil, err
 			}
 		default:
@@ -365,13 +429,17 @@ func streamUsageCache(path, modelsKey, entriesKey, recordsKey string, minCutoffM
 	}
 
 	for i := range turns {
-		turns[i].modelName = models[turns[i].modelIdx]
+		turn := &turns[i]
+		turn.modelName = models[turn.modelIdx]
+		if turn.sessionIdx >= 0 && turn.sessionIdx < len(sessions) {
+			turn.sessionID = sessions[turn.sessionIdx]
+		}
 	}
 
 	return turns, nil
 }
 
-func streamUsageEntries(dec *json.Decoder, recordsKey string, minCutoffMs int64, turns *[]usageTurn) error {
+func streamUsageEntries(dec *json.Decoder, recordKeys []string, minCutoffMs int64, turns *[]usageTurn) error {
 	if err := expectDelim(dec, '{'); err != nil {
 		return err
 	}
@@ -380,7 +448,7 @@ func streamUsageEntries(dec *json.Decoder, recordsKey string, minCutoffMs int64,
 		if _, err := dec.Token(); err != nil {
 			return err
 		}
-		if err := streamUsageFileEntry(dec, recordsKey, minCutoffMs, turns); err != nil {
+		if err := streamUsageFileEntry(dec, recordKeys, minCutoffMs, turns); err != nil {
 			return err
 		}
 	}
@@ -388,7 +456,7 @@ func streamUsageEntries(dec *json.Decoder, recordsKey string, minCutoffMs int64,
 	return expectDelim(dec, '}')
 }
 
-func streamUsageFileEntry(dec *json.Decoder, recordsKey string, minCutoffMs int64, turns *[]usageTurn) error {
+func streamUsageFileEntry(dec *json.Decoder, recordKeys []string, minCutoffMs int64, turns *[]usageTurn) error {
 	tok, err := dec.Token()
 	if err != nil {
 		return err
@@ -398,6 +466,8 @@ func streamUsageFileEntry(dec *json.Decoder, recordsKey string, minCutoffMs int6
 		return nil
 	}
 
+	start := len(*turns)
+	var provider string
 	for dec.More() {
 		keyTok, err := dec.Token()
 		if err != nil {
@@ -407,17 +477,30 @@ func streamUsageFileEntry(dec *json.Decoder, recordsKey string, minCutoffMs int6
 		if !ok {
 			return io.ErrUnexpectedEOF
 		}
-		if key == recordsKey {
+		switch {
+		case key == "p":
+			if err := dec.Decode(&provider); err != nil {
+				return err
+			}
+		case slices.Contains(recordKeys, key):
 			if err := streamUsageRecords(dec, minCutoffMs, turns); err != nil {
 				return err
 			}
-		} else {
+		default:
 			if err := skipJSONValue(dec); err != nil {
 				return err
 			}
 		}
 	}
 
+	for i := start; i < len(*turns); i++ {
+		turn := &(*turns)[i]
+		if provider == "codex" {
+			turn.splitCodexOutput()
+		} else {
+			turn.sessionIdx = -1
+		}
+	}
 	return expectDelim(dec, '}')
 }
 
@@ -451,11 +534,13 @@ func streamSingleRecord(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn
 	}
 
 	var nums [8]int64
+	var nativeTurnID string
+	sessionIdx := -1
 	idx := 0
 	keep := true
 
 	for dec.More() {
-		if !keep || idx >= 8 {
+		if !keep || (idx >= 8 && idx != 12) {
 			if err := skipJSONValue(dec); err != nil {
 				return err
 			}
@@ -475,7 +560,18 @@ func streamSingleRecord(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn
 			continue
 		}
 
-		nums[idx] = toNonNegInt64(elem)
+		switch idx {
+		case 2:
+			if num, ok := elem.(float64); ok && num >= 0 {
+				sessionIdx = int(num)
+			}
+		case 12:
+			if id, ok := elem.(string); ok {
+				nativeTurnID = id
+			}
+		default:
+			nums[idx] = toNonNegInt64(elem)
+		}
 		if idx == 0 && nums[0] < minCutoffMs {
 			keep = false
 		}
@@ -488,13 +584,15 @@ func streamSingleRecord(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn
 
 	if keep && idx >= 8 {
 		*turns = append(*turns, usageTurn{
-			ts:         nums[0],
-			modelIdx:   int(nums[1]),
-			input:      nums[3],
-			cacheRead:  nums[4],
-			cacheWrite: nums[5],
-			output:     nums[6],
-			reasoning:  nums[7],
+			ts:           nums[0],
+			modelIdx:     int(nums[1]),
+			sessionIdx:   sessionIdx,
+			nativeTurnID: nativeTurnID,
+			input:        nums[3],
+			cacheRead:    nums[4],
+			cacheWrite:   nums[5],
+			output:       nums[6],
+			reasoning:    nums[7],
 		})
 	}
 	return nil
@@ -717,9 +815,4 @@ func toNonNegInt64(v any) int64 {
 func startOfLocalDayMs(nowMs int64) int64 {
 	now := time.UnixMilli(nowMs)
 	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
-}
-
-func localDayKey(nowMs int64) int {
-	t := time.UnixMilli(nowMs)
-	return t.Year()*10_000 + int(t.Month())*100 + t.Day()
 }
