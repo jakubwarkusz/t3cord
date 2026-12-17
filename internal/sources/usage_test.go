@@ -80,8 +80,8 @@ func TestUsageReaderCachesAndInvalidates(t *testing.T) {
 	writeCache([][]any{{now - 1_000, 0, 0, 1_000, 0, 0, 500, 0}})
 
 	var reader sources.UsageReader
-	first := reader.Read(dir, now-60_000, now)
-	second := reader.Read(dir, now-60_000, now)
+	first := reader.Read(t.Context(), dir, now-60_000, now)
+	second := reader.Read(t.Context(), dir, now-60_000, now)
 	if first.TodayTokens.Total != 1_500 || second.TodayTokens.Total != 1_500 {
 		t.Fatalf("cached totals = (%d, %d), want (1500, 1500)", first.TodayTokens.Total, second.TodayTokens.Total)
 	}
@@ -91,7 +91,7 @@ func TestUsageReaderCachesAndInvalidates(t *testing.T) {
 		{now, 0, 0, 2_000, 0, 0, 500, 0},
 	})
 
-	third := reader.Read(dir, now-60_000, now)
+	third := reader.Read(t.Context(), dir, now-60_000, now)
 	if third.TodayTokens.Total != 4_000 {
 		t.Fatalf("updated total = %d, want 4000", third.TodayTokens.Total)
 	}
@@ -108,6 +108,7 @@ func TestUsageReaderCombinesAntigravityCache(t *testing.T) {
 		"files": map[string]any{
 			"claude.jsonl": map[string]any{
 				"r": [][]any{{now - 2_000, 0, 0, 1_000, 500, 0, 250, 0}},
+				"t": [][]any{{now - 1_500, 0, 0, 100, 0, 0, 50, 0}},
 			},
 		},
 	})
@@ -135,8 +136,8 @@ func TestUsageReaderCombinesAntigravityCache(t *testing.T) {
 	}
 
 	var reader sources.UsageReader
-	snap := reader.Read(dir, now-60_000, now)
-	if snap.TodayTokens.Total != 5_500 {
-		t.Fatalf("combined TodayTokens.Total = %d, want 5500", snap.TodayTokens.Total)
+	snap := reader.Read(t.Context(), dir, now-60_000, now)
+	if snap.TodayTokens.Total != 5_650 {
+		t.Fatalf("combined TodayTokens.Total = %d, want 5650", snap.TodayTokens.Total)
 	}
 }

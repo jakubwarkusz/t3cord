@@ -225,7 +225,7 @@ func (r *Runner) syncOnce(ctx context.Context) {
 	}
 
 	sessionStartMs := r.session.SessionStartMs(nowMs)
-	usageSnap := r.usage.Read(r.cfg.T3UserDataDir, sessionStartMs, nowMs)
+	usageSnap := r.usage.Read(ctx, r.cfg.T3UserDataDir, sessionStartMs, nowMs)
 
 	repoURL := ""
 	if r.cfg.Templates.ShowRepositoryButton && state.ActiveProject != nil {

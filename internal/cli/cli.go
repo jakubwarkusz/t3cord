@@ -191,7 +191,7 @@ func handlePreview(ctx context.Context, ui styler, configPath string, asJSON boo
 
 	nowMs := time.Now().UnixMilli()
 	var usageReader sources.UsageReader
-	usageSnap := usageReader.Read(cfg.T3UserDataDir, nowMs, nowMs)
+	usageSnap := usageReader.Read(ctx, cfg.T3UserDataDir, nowMs, nowMs)
 
 	var remotes sources.GitRemoteResolver
 	repoURL := ""
