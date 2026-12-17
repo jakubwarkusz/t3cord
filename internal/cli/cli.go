@@ -395,8 +395,42 @@ func resolveExecutablePath() (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("resolve executable path: %w", err)
 	}
-	if resolved, evalErr := filepath.EvalSymlinks(exe); evalErr == nil {
-		return resolved, nil
+	return resolveStableBinaryPath(exe), nil
+}
+
+func resolveStableBinaryPath(exe string) string {
+	resolved, err := filepath.EvalSymlinks(exe)
+	if err != nil {
+		return exe
 	}
-	return exe, nil
+
+	if stable := homebrewStablePath(exe, resolved); stable != "" {
+		return stable
+	}
+	return resolved
+}
+
+func homebrewStablePath(exe, resolved string) string {
+	slashed := filepath.ToSlash(resolved)
+	prefix, rest, ok := strings.Cut(slashed, "/Cellar/")
+	if !ok || prefix == "" {
+		return ""
+	}
+	formula, _, ok := strings.Cut(rest, "/")
+	if !ok || formula == "" {
+		return ""
+	}
+
+	optCandidate := filepath.Join(filepath.FromSlash(prefix), "opt", formula, "bin", filepath.Base(resolved))
+	if target, err := filepath.EvalSymlinks(optCandidate); err == nil && target == resolved {
+		return optCandidate
+	}
+
+	if exe != resolved {
+		if target, err := filepath.EvalSymlinks(exe); err == nil && target == resolved {
+			return exe
+		}
+	}
+
+	return ""
 }

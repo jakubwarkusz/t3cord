@@ -159,8 +159,11 @@ func InstallAutostart(ctx context.Context, binaryPath, configPath string) (strin
 		if err := exec.CommandContext(ctx, "systemctl", "--user", "daemon-reload").Run(); err != nil {
 			return "", fmt.Errorf("systemctl daemon-reload: %w", err)
 		}
-		if err := exec.CommandContext(ctx, "systemctl", "--user", "enable", "--now", "t3cord.service").Run(); err != nil {
+		if err := exec.CommandContext(ctx, "systemctl", "--user", "enable", "t3cord.service").Run(); err != nil {
 			return "", fmt.Errorf("systemctl enable: %w", err)
+		}
+		if err := exec.CommandContext(ctx, "systemctl", "--user", "restart", "t3cord.service").Run(); err != nil {
+			return "", fmt.Errorf("systemctl restart: %w", err)
 		}
 		return unitPath, nil
 

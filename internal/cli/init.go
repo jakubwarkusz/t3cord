@@ -22,19 +22,39 @@ func parseYesNo(answer string, fallback bool) bool {
 	}
 }
 
-func promptLine(reader *bufio.Reader, prompt string) (string, error) {
-	fmt.Print(prompt)
-	line, err := reader.ReadString('\n')
-	if err != nil && line == "" {
+func promptLine(ctx context.Context, reader *bufio.Reader, prompt string) (string, error) {
+	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	return strings.TrimSpace(line), nil
+
+	fmt.Print(prompt)
+
+	type readResult struct {
+		line string
+		err  error
+	}
+	ch := make(chan readResult, 1)
+	go func() {
+		line, err := reader.ReadString('\n')
+		ch <- readResult{line: line, err: err}
+	}()
+
+	select {
+	case <-ctx.Done():
+		fmt.Println()
+		return "", ctx.Err()
+	case res := <-ch:
+		if res.err != nil && res.line == "" {
+			return "", res.err
+		}
+		return strings.TrimSpace(res.line), nil
+	}
 }
 
 func runInitWizard(ctx context.Context, ui styler, configPath, clientID string, nonInteractive bool) error {
 	cfg, err := config.Load(configPath)
 	if err != nil {
-		cfg = config.Default()
+		return err
 	}
 	if clientID != "" {
 		cfg.ClientID = clientID
@@ -55,13 +75,13 @@ func runInitWizard(ctx context.Context, ui styler, configPath, clientID string, 
 	if cfg.Privacy.HideAllProjects {
 		hideDefault = "Y/n"
 	}
-	ans, err := promptLine(reader, fmt.Sprintf("  %s Hide all project names? %s ", ui.cyan("?"), ui.dim("("+hideDefault+")")))
+	ans, err := promptLine(ctx, reader, fmt.Sprintf("  %s Hide all project names? %s ", ui.cyan("?"), ui.dim("("+hideDefault+")")))
 	if err != nil {
 		return err
 	}
 	cfg.Privacy.HideAllProjects = parseYesNo(ans, cfg.Privacy.HideAllProjects)
 
-	ans, err = promptLine(reader, fmt.Sprintf("  %s Label for scratch threads %s ", ui.cyan("?"), ui.dim("["+cfg.Privacy.ScratchProjectLabel+"]")))
+	ans, err = promptLine(ctx, reader, fmt.Sprintf("  %s Label for scratch threads %s ", ui.cyan("?"), ui.dim("["+cfg.Privacy.ScratchProjectLabel+"]")))
 	if err != nil {
 		return err
 	}
@@ -73,13 +93,13 @@ func runInitWizard(ctx context.Context, ui styler, configPath, clientID string, 
 	if cfg.Templates.ShowRepositoryButton {
 		repoDefault = "Y/n"
 	}
-	ans, err = promptLine(reader, fmt.Sprintf("  %s Show \"View repository\" button for visible GitHub repos? %s ", ui.cyan("?"), ui.dim("("+repoDefault+")")))
+	ans, err = promptLine(ctx, reader, fmt.Sprintf("  %s Show \"View repository\" button for visible GitHub repos? %s ", ui.cyan("?"), ui.dim("("+repoDefault+")")))
 	if err != nil {
 		return err
 	}
 	cfg.Templates.ShowRepositoryButton = parseYesNo(ans, cfg.Templates.ShowRepositoryButton)
 
-	ans, err = promptLine(reader, fmt.Sprintf("  %s Install background autostart service now? %s ", ui.cyan("?"), ui.dim("(y/N)")))
+	ans, err = promptLine(ctx, reader, fmt.Sprintf("  %s Install background autostart service now? %s ", ui.cyan("?"), ui.dim("(y/N)")))
 	if err != nil {
 		return err
 	}

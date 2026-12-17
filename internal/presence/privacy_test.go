@@ -59,4 +59,37 @@ func TestPrivacyRules(t *testing.T) {
 	if got := presence.SanitizeProjectName(scratch, base); got != "Scratch" {
 		t.Fatalf("SanitizeProjectName(scratch) = %q, want Scratch", got)
 	}
+
+	lookaheadCfg := base
+	lookaheadCfg.HiddenProjects = []string{"/^(?!public-).*/"}
+	if !presence.IsProjectHidden(proj, lookaheadCfg) {
+		t.Fatalf("expected JS negative lookahead pattern to hide non-public project")
+	}
+	publicProj := &sources.ProjectInfo{
+		ID:            "p2",
+		Title:         "public-demo",
+		WorkspaceRoot: "/Users/jakub/public-demo",
+	}
+	if !presence.IsProjectHidden(publicProj, lookaheadCfg) {
+		// WorkspaceRoot "/Users/jakub/public-demo" does not start with "public-", so lookahead hides it.
+		t.Fatalf("expected lookahead pattern to match workspace root")
+	}
+
+	titleOnlyLookahead := base
+	titleOnlyLookahead.HiddenProjects = []string{"/^(?!.*public-).*/"}
+	if presence.IsProjectHidden(publicProj, titleOnlyLookahead) {
+		t.Fatalf("expected public project to remain visible with negative lookahead")
+	}
+
+	invalidHiddenCfg := base
+	invalidHiddenCfg.HiddenProjects = []string{"/[unclosed/"}
+	if !presence.IsProjectHidden(proj, invalidHiddenCfg) {
+		t.Fatalf("expected invalid hidden regex to fail closed")
+	}
+
+	invalidAllowCfg := base
+	invalidAllowCfg.AllowedProjects = []string{"/[unclosed/"}
+	if !presence.IsProjectHidden(proj, invalidAllowCfg) {
+		t.Fatalf("expected invalid allowlist regex to fail closed")
+	}
 }

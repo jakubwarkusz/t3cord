@@ -41,6 +41,9 @@ checksum:
 changelog:
     disable: true
 
+release:
+    prerelease: auto
+
 brews:
     - name: t3cord
       homepage: https://github.com/jakubwarkusz/t3cord

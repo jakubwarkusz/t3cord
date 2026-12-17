@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
     chmodSync,
@@ -173,14 +173,44 @@ async function main() {
     const version = readVersion();
     const binPath = await ensureBinary(version);
 
-    const result = spawnSync(binPath, process.argv.slice(2), {
+    const child = spawn(binPath, process.argv.slice(2), {
         stdio: "inherit",
     });
 
-    if (result.error) {
-        throw result.error;
+    const signals = ["SIGINT", "SIGTERM", "SIGHUP"];
+    const handlers = new Map();
+    for (const sig of signals) {
+        const handler = () => {
+            if (!child.killed) {
+                child.kill(sig);
+            }
+        };
+        handlers.set(sig, handler);
+        process.on(sig, handler);
     }
-    process.exit(result.status ?? 0);
+
+    const cleanup = () => {
+        for (const [sig, handler] of handlers) {
+            process.off(sig, handler);
+        }
+    };
+
+    await new Promise((resolve, reject) => {
+        child.once("error", (err) => {
+            cleanup();
+            reject(err);
+        });
+        child.once("exit", (code, signal) => {
+            cleanup();
+            if (signal) {
+                process.kill(process.pid, signal);
+                resolve();
+                return;
+            }
+            process.exitCode = code ?? 1;
+            resolve();
+        });
+    });
 }
 
 main().catch((error) => {

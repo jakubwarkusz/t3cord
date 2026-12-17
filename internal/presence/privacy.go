@@ -4,25 +4,35 @@ package presence
 import (
 	"regexp"
 	"strings"
+	"time"
+
+	"github.com/dlclark/regexp2"
 
 	"github.com/jakubwarkusz/t3cord/internal/config"
 	"github.com/jakubwarkusz/t3cord/internal/sources"
 )
 
-func matchesPattern(value, pattern string) bool {
+const regexMatchTimeout = 50 * time.Millisecond
+
+func matchesPattern(value, pattern string, failClosed bool) bool {
 	if strings.HasPrefix(pattern, "/") && strings.HasSuffix(pattern, "/") && len(pattern) > 2 {
-		re, err := regexp.Compile("(?i)" + pattern[1:len(pattern)-1])
+		re, err := regexp2.Compile(pattern[1:len(pattern)-1], regexp2.ECMAScript|regexp2.IgnoreCase)
 		if err != nil {
-			return false
+			return failClosed
 		}
-		return re.MatchString(value)
+		re.MatchTimeout = regexMatchTimeout
+		matched, matchErr := re.MatchString(value)
+		if matchErr != nil {
+			return failClosed
+		}
+		return matched
 	}
 
 	if strings.Contains(pattern, "*") {
 		escaped := regexp.QuoteMeta(pattern)
 		re, err := regexp.Compile("(?i)^" + strings.ReplaceAll(escaped, `\*`, ".*") + "$")
 		if err != nil {
-			return false
+			return failClosed
 		}
 		return re.MatchString(value)
 	}
@@ -56,7 +66,7 @@ func IsProjectHidden(project *sources.ProjectInfo, privacy config.PrivacyConfig)
 	if len(privacy.AllowedProjects) > 0 {
 		allowed := false
 		for _, pattern := range privacy.AllowedProjects {
-			if matchesPattern(targets[0], pattern) || matchesPattern(targets[1], pattern) {
+			if matchesPattern(targets[0], pattern, false) || matchesPattern(targets[1], pattern, false) {
 				allowed = true
 				break
 			}
@@ -67,7 +77,7 @@ func IsProjectHidden(project *sources.ProjectInfo, privacy config.PrivacyConfig)
 	}
 
 	for _, pattern := range privacy.HiddenProjects {
-		if matchesPattern(targets[0], pattern) || matchesPattern(targets[1], pattern) {
+		if matchesPattern(targets[0], pattern, true) || matchesPattern(targets[1], pattern, true) {
 			return true
 		}
 	}
