@@ -1,7 +1,9 @@
 package sources
 
 import (
+	"bufio"
 	"encoding/json"
+	"io"
 	"math"
 	"os"
 	"path/filepath"
@@ -50,8 +52,14 @@ type ModelRateEntry struct {
 	CacheCreateInputTokenCost float64 `json:"cache_creation_input_token_cost"`
 }
 
-type modelRatesFile struct {
-	Document map[string]ModelRateEntry `json:"document"`
+type usageTurn struct {
+	ts         int64
+	modelIdx   int
+	input      int64
+	cacheRead  int64
+	cacheWrite int64
+	output     int64
+	reasoning  int64
 }
 
 type cachedUsageEntry struct {
@@ -133,27 +141,25 @@ func (r *UsageReader) Read(userDataDir string, sessionStartMs, nowMs int64) Usag
 	}
 	r.mu.Unlock()
 
-	rawCache, err := os.ReadFile(cachePath) //nolint:gosec // local T3 userdata cache path
+	startOfDayMs := startOfLocalDayMs(nowMs)
+	minCutoffMs := min(startOfDayMs, sessionStartMs)
+
+	models, turns, err := streamUsageCache(cachePath, minCutoffMs)
 	if err != nil {
 		return UsageSnapshot{SourceFile: cachePath}
 	}
 
-	var cacheDoc UsageCacheDocument
-	if err := json.Unmarshal(rawCache, &cacheDoc); err != nil {
-		return UsageSnapshot{SourceFile: cachePath}
-	}
-
-	rates := make(map[string]ModelRateEntry)
-	if ratesMtimeNs >= 0 {
-		if rawRates, err := os.ReadFile(ratesPath); err == nil { //nolint:gosec // local T3 userdata rates path
-			var parsed modelRatesFile
-			if json.Unmarshal(rawRates, &parsed) == nil && parsed.Document != nil {
-				rates = parsed.Document
+	var rates map[string]ModelRateEntry
+	if ratesMtimeNs >= 0 && len(turns) > 0 {
+		needed := collectNeededModels(models, turns)
+		if len(needed) > 0 {
+			if loaded, loadErr := streamModelRates(ratesPath, needed); loadErr == nil {
+				rates = loaded
 			}
 		}
 	}
 
-	snap := AggregateUsageDocument(cacheDoc, rates, nowMs, sessionStartMs, cachePath)
+	snap := aggregateTurns(turns, models, rates, startOfDayMs, sessionStartMs, cachePath)
 
 	r.mu.Lock()
 	r.entry = &cachedUsageEntry{
@@ -185,62 +191,77 @@ func AggregateUsageDocument(
 	sessionStartMs int64,
 	sourceFile string,
 ) UsageSnapshot {
-	now := time.UnixMilli(nowMs)
-	startOfDayMs := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
-
+	startOfDayMs := startOfLocalDayMs(nowMs)
+	minCutoffMs := min(startOfDayMs, sessionStartMs)
 	models := parseModelsMap(cacheDoc.Models)
-	rateCache := make(map[string]*ModelRateEntry)
 
-	var today, session TokenTotals
-	var todayCost, sessionCost float64
-
+	var turns []usageTurn
 	for _, fileEntry := range cacheDoc.Files {
 		for _, rec := range fileEntry.Records {
 			if len(rec) < 8 {
 				continue
 			}
-
 			ts := toNonNegInt64(rec[0])
-			if ts < startOfDayMs && ts < sessionStartMs {
+			if ts < minCutoffMs {
 				continue
 			}
+			turns = append(turns, usageTurn{
+				ts:         ts,
+				modelIdx:   int(toNonNegInt64(rec[1])),
+				input:      toNonNegInt64(rec[3]),
+				cacheRead:  toNonNegInt64(rec[4]),
+				cacheWrite: toNonNegInt64(rec[5]),
+				output:     toNonNegInt64(rec[6]),
+				reasoning:  toNonNegInt64(rec[7]),
+			})
+		}
+	}
 
-			modelIdx := int(toNonNegInt64(rec[1]))
-			input := toNonNegInt64(rec[3])
-			cacheRead := toNonNegInt64(rec[4])
-			cacheWrite := toNonNegInt64(rec[5])
-			output := toNonNegInt64(rec[6])
-			reasoning := toNonNegInt64(rec[7])
+	return aggregateTurns(turns, models, rates, startOfDayMs, sessionStartMs, sourceFile)
+}
 
-			var rate *ModelRateEntry
-			if modelName := models[modelIdx]; modelName != "" {
-				if cached, ok := rateCache[modelName]; ok {
-					rate = cached
-				} else {
-					rate = lookupModelRate(rates, modelName)
-					rateCache[modelName] = rate
-				}
+func aggregateTurns(
+	turns []usageTurn,
+	models map[int]string,
+	rates map[string]ModelRateEntry,
+	startOfDayMs int64,
+	sessionStartMs int64,
+	sourceFile string,
+) UsageSnapshot {
+	rateCache := make(map[string]*ModelRateEntry)
+
+	var today, session TokenTotals
+	var todayCost, sessionCost float64
+
+	for _, t := range turns {
+		var rate *ModelRateEntry
+		if modelName := models[t.modelIdx]; modelName != "" {
+			if cached, ok := rateCache[modelName]; ok {
+				rate = cached
+			} else {
+				rate = lookupModelRate(rates, modelName)
+				rateCache[modelName] = rate
 			}
+		}
 
-			cost := computeTurnCost(rate, input, cacheRead, cacheWrite, output, reasoning)
+		cost := computeTurnCost(rate, t.input, t.cacheRead, t.cacheWrite, t.output, t.reasoning)
 
-			if ts >= startOfDayMs {
-				today.Input += input
-				today.Output += output
-				today.CacheRead += cacheRead
-				today.CacheWrite += cacheWrite
-				today.Reasoning += reasoning
-				todayCost += cost
-			}
+		if t.ts >= startOfDayMs {
+			today.Input += t.input
+			today.Output += t.output
+			today.CacheRead += t.cacheRead
+			today.CacheWrite += t.cacheWrite
+			today.Reasoning += t.reasoning
+			todayCost += cost
+		}
 
-			if ts >= sessionStartMs {
-				session.Input += input
-				session.Output += output
-				session.CacheRead += cacheRead
-				session.CacheWrite += cacheWrite
-				session.Reasoning += reasoning
-				sessionCost += cost
-			}
+		if t.ts >= sessionStartMs {
+			session.Input += t.input
+			session.Output += t.output
+			session.CacheRead += t.cacheRead
+			session.CacheWrite += t.cacheWrite
+			session.Reasoning += t.reasoning
+			sessionCost += cost
 		}
 	}
 
@@ -254,6 +275,319 @@ func AggregateUsageDocument(
 		SessionCostUSD: sessionCost,
 		SourceFile:     sourceFile,
 	}
+}
+
+func streamUsageCache(path string, minCutoffMs int64) (map[int]string, []usageTurn, error) {
+	f, err := os.Open(path) //nolint:gosec // local T3 userdata cache path
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			return
+		}
+	}()
+
+	dec := json.NewDecoder(bufio.NewReaderSize(f, 32*1024))
+	if err := expectDelim(dec, '{'); err != nil {
+		return nil, nil, err
+	}
+
+	models := make(map[int]string)
+	var turns []usageTurn
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, nil, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, nil, io.ErrUnexpectedEOF
+		}
+
+		switch key {
+		case "models":
+			var raw json.RawMessage
+			if err := dec.Decode(&raw); err != nil {
+				return nil, nil, err
+			}
+			models = parseModelsMap(raw)
+		case "files":
+			if err := streamUsageFiles(dec, minCutoffMs, &turns); err != nil {
+				return nil, nil, err
+			}
+		default:
+			if err := skipJSONValue(dec); err != nil {
+				return nil, nil, err
+			}
+		}
+	}
+
+	return models, turns, nil
+}
+
+func streamUsageFiles(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) error {
+	if err := expectDelim(dec, '{'); err != nil {
+		return err
+	}
+
+	for dec.More() {
+		if _, err := dec.Token(); err != nil {
+			return err
+		}
+		if err := streamUsageFileEntry(dec, minCutoffMs, turns); err != nil {
+			return err
+		}
+	}
+
+	return expectDelim(dec, '}')
+}
+
+func streamUsageFileEntry(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil
+	}
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return io.ErrUnexpectedEOF
+		}
+		if key == "r" {
+			if err := streamUsageRecords(dec, minCutoffMs, turns); err != nil {
+				return err
+			}
+		} else {
+			if err := skipJSONValue(dec); err != nil {
+				return err
+			}
+		}
+	}
+
+	return expectDelim(dec, '}')
+}
+
+func streamUsageRecords(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '[' {
+		return nil
+	}
+
+	for dec.More() {
+		if err := streamSingleRecord(dec, minCutoffMs, turns); err != nil {
+			return err
+		}
+	}
+
+	return expectDelim(dec, ']')
+}
+
+func streamSingleRecord(dec *json.Decoder, minCutoffMs int64, turns *[]usageTurn) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '[' {
+		return nil
+	}
+
+	var nums [8]int64
+	idx := 0
+	keep := true
+
+	for dec.More() {
+		if !keep || idx >= 8 {
+			if err := skipJSONValue(dec); err != nil {
+				return err
+			}
+			idx++
+			continue
+		}
+
+		elem, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, isDelim := elem.(json.Delim); isDelim {
+			if err := skipRemainingContainer(dec, d); err != nil {
+				return err
+			}
+			idx++
+			continue
+		}
+
+		nums[idx] = toNonNegInt64(elem)
+		if idx == 0 && nums[0] < minCutoffMs {
+			keep = false
+		}
+		idx++
+	}
+
+	if err := expectDelim(dec, ']'); err != nil {
+		return err
+	}
+
+	if keep && idx >= 8 {
+		*turns = append(*turns, usageTurn{
+			ts:         nums[0],
+			modelIdx:   int(nums[1]),
+			input:      nums[3],
+			cacheRead:  nums[4],
+			cacheWrite: nums[5],
+			output:     nums[6],
+			reasoning:  nums[7],
+		})
+	}
+	return nil
+}
+
+func streamModelRates(path string, neededLower map[string]struct{}) (map[string]ModelRateEntry, error) {
+	f, err := os.Open(path) //nolint:gosec // local T3 userdata rates path
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := f.Close(); closeErr != nil {
+			return
+		}
+	}()
+
+	dec := json.NewDecoder(bufio.NewReaderSize(f, 32*1024))
+	if err := expectDelim(dec, '{'); err != nil {
+		return nil, err
+	}
+
+	rates := make(map[string]ModelRateEntry, len(neededLower))
+
+	for dec.More() {
+		keyTok, err := dec.Token()
+		if err != nil {
+			return nil, err
+		}
+		key, ok := keyTok.(string)
+		if !ok {
+			return nil, io.ErrUnexpectedEOF
+		}
+		if key != "document" {
+			if err := skipJSONValue(dec); err != nil {
+				return nil, err
+			}
+			continue
+		}
+
+		if err := expectDelim(dec, '{'); err != nil {
+			return nil, err
+		}
+		for dec.More() {
+			modelKeyTok, err := dec.Token()
+			if err != nil {
+				return nil, err
+			}
+			modelKey, ok := modelKeyTok.(string)
+			if !ok {
+				return nil, io.ErrUnexpectedEOF
+			}
+			if matchesNeededModel(modelKey, neededLower) {
+				var entry ModelRateEntry
+				if err := dec.Decode(&entry); err != nil {
+					return nil, err
+				}
+				rates[modelKey] = entry
+			} else {
+				if err := skipJSONValue(dec); err != nil {
+					return nil, err
+				}
+			}
+		}
+		if err := expectDelim(dec, '}'); err != nil {
+			return nil, err
+		}
+	}
+
+	return rates, nil
+}
+
+func collectNeededModels(models map[int]string, turns []usageTurn) map[string]struct{} {
+	needed := make(map[string]struct{})
+	for _, t := range turns {
+		if name := models[t.modelIdx]; name != "" {
+			needed[strings.ToLower(name)] = struct{}{}
+		}
+	}
+	return needed
+}
+
+func matchesNeededModel(rateKey string, neededLower map[string]struct{}) bool {
+	kl := strings.ToLower(rateKey)
+	if _, ok := neededLower[kl]; ok {
+		return true
+	}
+	for target := range neededLower {
+		if strings.HasSuffix(kl, "/"+target) {
+			return true
+		}
+	}
+	return false
+}
+
+func expectDelim(dec *json.Decoder, want json.Delim) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	if d, ok := tok.(json.Delim); !ok || d != want {
+		return io.ErrUnexpectedEOF
+	}
+	return nil
+}
+
+func skipJSONValue(dec *json.Decoder) error {
+	tok, err := dec.Token()
+	if err != nil {
+		return err
+	}
+	d, ok := tok.(json.Delim)
+	if !ok {
+		return nil
+	}
+	return skipRemainingContainer(dec, d)
+}
+
+func skipRemainingContainer(dec *json.Decoder, openDelim json.Delim) error {
+	if openDelim != '{' && openDelim != '[' {
+		return nil
+	}
+	depth := 1
+	for depth > 0 {
+		tok, err := dec.Token()
+		if err != nil {
+			return err
+		}
+		if d, ok := tok.(json.Delim); ok {
+			switch d {
+			case '{', '[':
+				depth++
+			case '}', ']':
+				depth--
+			}
+		}
+	}
+	return nil
 }
 
 func parseModelsMap(raw json.RawMessage) map[int]string {
@@ -334,6 +668,11 @@ func toNonNegInt64(v any) int64 {
 	default:
 		return 0
 	}
+}
+
+func startOfLocalDayMs(nowMs int64) int64 {
+	now := time.UnixMilli(nowMs)
+	return time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).UnixMilli()
 }
 
 func localDayKey(nowMs int64) int {

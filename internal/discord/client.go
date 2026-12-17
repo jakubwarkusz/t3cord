@@ -161,7 +161,7 @@ func (c *Client) Connect(ctx context.Context) bool {
 		c.mu.Unlock()
 
 		if c.onLog != nil {
-			c.onLog("Connected to Discord IPC at " + path)
+			c.onLog("Connected to Discord")
 		}
 		go c.readLoop(conn)
 		return true

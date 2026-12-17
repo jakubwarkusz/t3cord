@@ -108,7 +108,7 @@ func OpenReadOnly(userDataDir string) (*sql.DB, error) {
 		return nil, fmt.Errorf("stat database %q: %w", dbPath, err)
 	}
 
-	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(2000)", url.PathEscape(filepath.ToSlash(dbPath)))
+	dsn := fmt.Sprintf("file:%s?mode=ro&_pragma=busy_timeout(2000)&_pragma=cache_size(-512)", url.PathEscape(filepath.ToSlash(dbPath)))
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, fmt.Errorf("open sqlite %q: %w", dbPath, err)
