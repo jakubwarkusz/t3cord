@@ -2,9 +2,68 @@ package sources
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
+	"slices"
+	"strings"
 	"time"
 )
+
+const codexUsageRefreshMs = 2_000
+
+type cachedCodexUsage struct {
+	db       *sql.DB
+	database fileStatKey
+	wal      fileStatKey
+	cutoffMs int64
+	readAtMs int64
+	turns    []codexUsageTurn
+	retry    bool
+}
+
+func (c *cachedCodexUsage) turnsSince(cutoffMs int64) []codexUsageTurn {
+	if cutoffMs <= c.cutoffMs {
+		return c.turns
+	}
+	return slices.DeleteFunc(slices.Clone(c.turns), func(turn codexUsageTurn) bool {
+		return turn.ts < cutoffMs
+	})
+}
+
+func (r *UsageReader) readCodexUsage(ctx context.Context, db *sql.DB, userDataDir string, cutoffMs, nowMs int64) *cachedCodexUsage {
+	dbPath := DatabasePath(userDataDir)
+	database := statFileKey(dbPath)
+	if database.size == 0 {
+		r.codex = nil
+		return nil
+	}
+	wal := statFileKey(dbPath + "-wal")
+	if previous := r.codex; previous != nil && previous.db == db && previous.database.path == dbPath && cutoffMs >= previous.cutoffMs {
+		if !previous.retry && previous.database == database && previous.wal == wal {
+			return previous
+		}
+		elapsedMs := nowMs - previous.readAtMs
+		if db != nil && elapsedMs >= 0 && elapsedMs < codexUsageRefreshMs {
+			// Retain the previous file keys so the next eligible sync sees the pending change.
+			return previous
+		}
+	}
+
+	turns, err := loadCodexUsageTurns(ctx, db, userDataDir, cutoffMs)
+	if err != nil {
+		turns = nil
+	}
+	r.codex = &cachedCodexUsage{
+		db:       db,
+		database: database,
+		wal:      wal,
+		cutoffMs: cutoffMs,
+		readAtMs: nowMs,
+		turns:    turns,
+		retry:    err != nil,
+	}
+	return r.codex
+}
 
 type codexUsageTurn struct {
 	usageTurn
@@ -31,13 +90,23 @@ type codexTurnPayload struct {
 	} `json:"turnTokenUsage"`
 }
 
-func readCodexUsageTurns(ctx context.Context, userDataDir string, cutoffMs int64) ([]codexUsageTurn, error) {
-	db, err := OpenReadOnly(userDataDir)
+func loadCodexUsageTurns(ctx context.Context, db *sql.DB, userDataDir string, cutoffMs int64) (turns []codexUsageTurn, err error) {
+	if db != nil {
+		return readCodexUsageTurns(ctx, db, cutoffMs)
+	}
+	db, err = OpenReadOnly(userDataDir)
 	if err != nil {
 		return nil, err
 	}
-	defer func() { _ = db.Close() }()
+	defer func() {
+		if closeErr := db.Close(); err == nil {
+			err = closeErr
+		}
+	}()
+	return readCodexUsageTurns(ctx, db, cutoffMs)
+}
 
+func readCodexUsageTurns(ctx context.Context, db *sql.DB, cutoffMs int64) (turns []codexUsageTurn, err error) {
 	// T3 Code stores UTC ISO timestamps. Query from the start of the cutoff second,
 	// then check the exact millisecond after parsing.
 	cutoff := time.UnixMilli(cutoffMs).UTC().Truncate(time.Second)
@@ -52,15 +121,21 @@ func readCodexUsageTurns(ctx context.Context, userDataDir string, cutoffMs int64
 		ORDER BY t.started_at DESC
 	`, cutoff.Format("2006-01-02T15:04:05.000Z"))
 	if err != nil {
+		if strings.Contains(err.Error(), "no such table:") && codexUsageSchemaMissing(ctx, db) {
+			return nil, nil
+		}
 		return nil, err
 	}
-	defer func() { _ = rows.Close() }()
+	defer func() {
+		if closeErr := rows.Close(); err == nil {
+			err = closeErr
+		}
+	}()
 
-	var turns []codexUsageTurn
 	for rows.Next() {
 		var startedAt, completedAt, rawPayload, sessionID string
-		if err := rows.Scan(&startedAt, &completedAt, &rawPayload, &sessionID); err != nil {
-			return nil, err
+		if scanErr := rows.Scan(&startedAt, &completedAt, &rawPayload, &sessionID); scanErr != nil {
+			return nil, scanErr
 		}
 		completedMs := parseTimestampMs(completedAt)
 		if completedMs == 0 || completedMs < cutoffMs {
@@ -83,10 +158,21 @@ func readCodexUsageTurns(ctx context.Context, userDataDir string, cutoffMs int64
 			lastCallMs: max(completedMs, parseTimestampMs(payload.TokenUsage.UpdatedAt)),
 		})
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if rowsErr := rows.Err(); rowsErr != nil {
+		return nil, rowsErr
 	}
 	return turns, nil
+}
+
+func codexUsageSchemaMissing(ctx context.Context, db *sql.DB) bool {
+	var count int
+	err := db.QueryRowContext(ctx, `
+		SELECT COUNT(*) FROM main.sqlite_schema
+		WHERE type IN ('table', 'view') AND name IN (
+			'orchestration_v2_projection_provider_turns', 'orchestration_v2_projection_provider_threads'
+		)
+	`).Scan(&count)
+	return err == nil && count < 2
 }
 
 func (p codexTurnPayload) usageTurn(sessionID string, completedMs int64) usageTurn {

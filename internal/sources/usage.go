@@ -3,6 +3,7 @@ package sources
 import (
 	"bufio"
 	"context"
+	"database/sql"
 	"encoding/json"
 	"io"
 	"maps"
@@ -90,12 +91,11 @@ type usageSourceKeys struct {
 	scan        fileStatKey
 	antigravity fileStatKey
 	rates       fileStatKey
-	database    fileStatKey
-	wal         fileStatKey
 }
 
 type cachedUsageEntry struct {
 	keys           usageSourceKeys
+	codex          *cachedCodexUsage
 	dayStartMs     int64
 	sessionStartMs int64
 	fileCutoffMs   int64
@@ -109,6 +109,7 @@ type cachedUsageEntry struct {
 type UsageReader struct {
 	mu    sync.Mutex
 	entry *cachedUsageEntry
+	codex *cachedCodexUsage
 }
 
 var (
@@ -169,34 +170,37 @@ func statFileKey(path string) fileStatKey {
 
 // Read returns token and cost totals from T3 Code's usage caches and Codex turn data.
 func (r *UsageReader) Read(ctx context.Context, userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
+	return r.read(ctx, nil, userDataDir, sessionStartMs, nowMs)
+}
+
+// ReadFromDB returns usage totals using the caller's open database for Codex turns.
+// It limits SQLite refreshes while the same database and cutoff window are in use.
+func (r *UsageReader) ReadFromDB(ctx context.Context, db *sql.DB, userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
+	return r.read(ctx, db, userDataDir, sessionStartMs, nowMs)
+}
+
+func (r *UsageReader) read(ctx context.Context, db *sql.DB, userDataDir string, sessionStartMs, nowMs int64) UsageSnapshot {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	dbPath := DatabasePath(userDataDir)
 	keys := usageSourceKeys{
 		scan:        statFileKey(FindLatestUsageCacheFile(userDataDir)),
 		antigravity: statFileKey(FindLatestAntigravityUsageCacheFile(userDataDir)),
 		rates:       statFileKey(filepath.Join(userDataDir, "usage-model-rates.json")),
-		database:    statFileKey(dbPath),
-		wal:         statFileKey(dbPath + "-wal"),
 	}
 	dayStartMs := startOfLocalDayMs(nowMs)
+	cutoffMs := min(dayStartMs, sessionStartMs)
+	codex := r.readCodexUsage(ctx, db, userDataDir, cutoffMs, nowMs)
 	previous := r.entry
-	if previous != nil && previous.keys == keys &&
+	if previous != nil && previous.keys == keys && previous.codex == codex &&
 		previous.dayStartMs == dayStartMs && previous.sessionStartMs == sessionStartMs {
 		return previous.snapshot
 	}
 
-	cutoffMs := min(dayStartMs, sessionStartMs)
 	fileCutoffMs := cutoffMs
 	var dbTurns []codexUsageTurn
-	if keys.database.size > 0 {
-		var err error
-		dbTurns, err = readCodexUsageTurns(ctx, userDataDir, cutoffMs)
-		if err != nil {
-			// A temporary SQLite read failure must not cache incomplete totals.
-			keys.database = fileStatKey{}
-		}
+	if codex != nil {
+		dbTurns = codex.turnsSince(cutoffMs)
 		for _, turn := range dbTurns {
 			if turn.startMs > 0 {
 				// Requests before midnight can be part of a turn completed today.
@@ -221,7 +225,7 @@ func (r *UsageReader) Read(ctx context.Context, userDataDir string, sessionStart
 	if len(dbTurns) > 0 {
 		turns = mergeCodexUsageTurns(fileTurns, dbTurns)
 		if len(fileTurns) == 0 {
-			sourceFile = dbPath
+			sourceFile = DatabasePath(userDataDir)
 		}
 	}
 
@@ -238,6 +242,7 @@ func (r *UsageReader) Read(ctx context.Context, userDataDir string, sessionStart
 	snap := aggregateTurns(turns, rates, dayStartMs, sessionStartMs, sourceFile)
 	r.entry = &cachedUsageEntry{
 		keys:           keys,
+		codex:          codex,
 		dayStartMs:     dayStartMs,
 		sessionStartMs: sessionStartMs,
 		fileCutoffMs:   fileCutoffMs,
@@ -264,10 +269,11 @@ func readUsageCacheTurns(keys usageSourceKeys, cutoffMs int64) []usageTurn {
 	return turns
 }
 
-// Clear resets the cached snapshot.
+// Clear resets the cached snapshot and SQLite turns.
 func (r *UsageReader) Clear() {
 	r.mu.Lock()
 	r.entry = nil
+	r.codex = nil
 	r.mu.Unlock()
 }
 
