@@ -1,0 +1,180 @@
+package tui_test
+
+import (
+	"strings"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/jakubwarkusz/t3cord/internal/config"
+	"github.com/jakubwarkusz/t3cord/internal/sources"
+	"github.com/jakubwarkusz/t3cord/internal/tui"
+)
+
+func sendKey(m tui.Model, key string) (tui.Model, tea.Cmd) {
+	var msg tea.KeyMsg
+	switch key {
+	case "enter":
+		msg = tea.KeyMsg{Type: tea.KeyEnter}
+	case "esc":
+		msg = tea.KeyMsg{Type: tea.KeyEsc}
+	case "tab":
+		msg = tea.KeyMsg{Type: tea.KeyTab}
+	case "ctrl+s":
+		msg = tea.KeyMsg{Type: tea.KeyCtrlS}
+	case " ":
+		msg = tea.KeyMsg{Type: tea.KeySpace, Runes: []rune{' '}}
+	default:
+		msg = tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)}
+	}
+	next, cmd := m.Update(msg)
+	return next.(tui.Model), cmd
+}
+
+func typeText(m tui.Model, text string) tui.Model {
+	for _, r := range text {
+		next, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{r}})
+		m = next.(tui.Model)
+	}
+	return m
+}
+
+func samplePreview() tui.PreviewData {
+	nowMs := time.Date(2026, 12, 17, 15, 0, 0, 0, time.UTC).UnixMilli()
+	return tui.PreviewData{
+		State: &sources.StateSnapshot{
+			ActiveProject: &sources.ProjectInfo{
+				ID:            "p1",
+				Title:         "t3cord",
+				WorkspaceRoot: "/workspace/t3cord",
+			},
+			ActiveThread: &sources.ThreadInfo{
+				ID:       "t1",
+				Provider: "claudeAgent",
+				Model:    "claude-opus-5-5",
+				Branch:   "main",
+			},
+			Activity:       sources.ActivityRunning,
+			RunningAgents:  1,
+			LastActivityMs: nowMs,
+		},
+		SessionStartMs: nowMs - 60_000,
+		NowMs:          nowMs,
+	}
+}
+
+func TestTogglePrivacyUpdatesLivePreviewAndSaves(t *testing.T) {
+	t.Parallel()
+
+	var saved *config.Config
+	m := tui.NewModel(tui.Options{
+		Config:     config.Default(),
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+		OnSave: func(cfg config.Config) (string, error) {
+			saved = &cfg
+			return "Saved!", nil
+		},
+	})
+
+	if !strings.Contains(m.View(), "Working on t3cord (main)") {
+		t.Fatalf("expected visible project in initial preview, got:\n%s", m.View())
+	}
+
+	// Switch to Privacy tab (2) and toggle Hide All Projects (first row).
+	m, _ = sendKey(m, "2")
+	m, _ = sendKey(m, " ")
+
+	if !m.Dirty() {
+		t.Fatalf("expected model to be dirty after toggle")
+	}
+	if !m.Config().Privacy.HideAllProjects {
+		t.Fatalf("expected HideAllProjects to be true")
+	}
+	if !strings.Contains(m.View(), "Working on Private Project") {
+		t.Fatalf("expected masked project in live preview, got:\n%s", m.View())
+	}
+
+	// Save via Ctrl+S.
+	m, _ = sendKey(m, "ctrl+s")
+	if m.Dirty() {
+		t.Fatalf("expected dirty flag to clear after save")
+	}
+	if saved == nil || !saved.Privacy.HideAllProjects {
+		t.Fatalf("expected OnSave to receive updated config")
+	}
+}
+
+func TestListAndButtonSubEditors(t *testing.T) {
+	t.Parallel()
+
+	m := tui.NewModel(tui.Options{
+		Config:     config.Default(),
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	// Switch to Privacy tab and move down to Hidden Projects (index 4).
+	m, _ = sendKey(m, "2")
+	for range 4 {
+		m, _ = sendKey(m, "j")
+	}
+	m, _ = sendKey(m, "enter") // open list editor
+	m, _ = sendKey(m, "a")     // add item
+	m = typeText(m, "secret-*")
+	m, _ = sendKey(m, "enter")
+	m, _ = sendKey(m, "esc")
+
+	if got := m.Config().Privacy.HiddenProjects; len(got) != 1 || got[0] != "secret-*" {
+		t.Fatalf("HiddenProjects = %v, want [secret-*]", got)
+	}
+
+	// Switch to Buttons tab (4), add a button, then delete it.
+	m, _ = sendKey(m, "4")
+	m, _ = sendKey(m, "enter")
+	m, _ = sendKey(m, "a")
+	m = typeText(m, "GitHub")
+	m, _ = sendKey(m, "enter")
+	m = typeText(m, "https://github.com/jakubwarkusz/t3cord")
+	m, _ = sendKey(m, "enter")
+
+	if got := m.Config().Templates.Buttons; len(got) != 1 || got[0].Label != "GitHub" {
+		t.Fatalf("Buttons = %+v, want 1 GitHub button", got)
+	}
+
+	m, _ = sendKey(m, "d")
+	if got := m.Config().Templates.Buttons; len(got) != 0 {
+		t.Fatalf("Buttons after delete = %+v, want empty", got)
+	}
+}
+
+func TestDirtyQuitRequiresConfirmation(t *testing.T) {
+	t.Parallel()
+
+	m := tui.NewModel(tui.Options{
+		Config:     config.Default(),
+		ConfigPath: "/tmp/t3cord-test.json",
+		Version:    "1.0.1",
+		Preview:    samplePreview(),
+	})
+
+	// Toggle a field to make dirty.
+	m, _ = sendKey(m, "2")
+	m, _ = sendKey(m, " ")
+
+	// First q asks confirmation (cmd == nil).
+	var cmd tea.Cmd
+	m, cmd = sendKey(m, "q")
+	if cmd != nil {
+		t.Fatalf("expected quit confirmation instead of immediate exit")
+	}
+
+	// Second q discards and quits.
+	_, cmd = sendKey(m, "q")
+	if cmd == nil {
+		t.Fatalf("expected tea.Quit command on confirmation")
+	}
+}

@@ -15,6 +15,7 @@ import (
 	"github.com/jakubwarkusz/t3cord/internal/presence"
 	"github.com/jakubwarkusz/t3cord/internal/service"
 	"github.com/jakubwarkusz/t3cord/internal/sources"
+	"github.com/jakubwarkusz/t3cord/internal/tui"
 )
 
 type parsedArgs struct {
@@ -103,6 +104,13 @@ func Run(ctx context.Context, args []string, version string) int {
 		}
 		return 0
 
+	case "config":
+		if err := handleConfig(ctx, version, parsed.configPath); err != nil {
+			fmt.Fprintln(os.Stderr, ui.fail(err.Error()))
+			return 1
+		}
+		return 0
+
 	case "preview":
 		if err := handlePreview(ctx, ui, parsed.configPath, parsed.asJSON); err != nil {
 			fmt.Fprintln(os.Stderr, ui.fail(err.Error()))
@@ -154,6 +162,7 @@ func printHelp(ui styler, version string) {
 		formatHelpRow(ui, "preview", "Preview the current Discord Rich Presence card"),
 		formatHelpRow(ui, "doctor", "Check T3 Code DB, usage cache, Discord IPC, and service"),
 		formatHelpRow(ui, "init", "Interactive setup wizard (pass --yes to skip prompts)"),
+		formatHelpRow(ui, "config", "Interactive TUI config editor with live presence preview"),
 		formatHelpRow(ui, "service install", "Install background autostart service"),
 		formatHelpRow(ui, "service restart", "Reload background autostart service with current binary"),
 		formatHelpRow(ui, "service uninstall", "Remove background autostart service"),
@@ -173,6 +182,41 @@ func printHelp(ui styler, version string) {
 		"",
 	}
 	fmt.Println(strings.Join(lines, "\n"))
+}
+
+func handleConfig(ctx context.Context, version, configPath string) error {
+	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
+		return errors.New("t3cord config requires an interactive terminal")
+	}
+
+	cfg, err := config.Load(configPath)
+	if err != nil {
+		return err
+	}
+
+	preview := tui.LoadPreviewData(ctx, cfg)
+
+	return tui.Run(tui.Options{
+		Config:     cfg,
+		ConfigPath: configPath,
+		Version:    version,
+		Preview:    preview,
+		OnSave: func(updated config.Config) (string, error) {
+			if saveErr := config.Save(updated, configPath); saveErr != nil {
+				return "", saveErr
+			}
+			st := service.QueryAutostartStatus(ctx)
+			if st.Running {
+				exePath, exeErr := resolveExecutablePath()
+				if exeErr == nil {
+					if _, restartErr := service.InstallAutostart(ctx, exePath, configPath); restartErr == nil {
+						return "Saved config and restarted background service.", nil
+					}
+				}
+			}
+			return "Saved config to " + configPath, nil
+		},
+	})
 }
 
 func handlePreview(ctx context.Context, ui styler, configPath string, asJSON bool) error {
