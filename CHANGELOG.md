@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.0.0] - 2026-12-17
+
+### Added
+
+- Add config loader and T3 Code state and usage sources ([925eb84](https://github.com/jakubwarkusz/t3cord/commit/925eb84785a8e49b0a888a1f6f72c99a2449db87))
+- Add Discord IPC protocol and socket client ([c504050](https://github.com/jakubwarkusz/t3cord/commit/c504050039ec396c72458aebf4a0fdf98d998280))
+- Add presence builder, privacy rules, templates, and provider mapping ([049d512](https://github.com/jakubwarkusz/t3cord/commit/049d51225355bc360b585f85cf21069d0338e891))
+- Add session tracker, WAL runner, and OS autostart service ([7bc02af](https://github.com/jakubwarkusz/t3cord/commit/7bc02afe2619296fc813b6f86fb49eb5f80b8804))
+- Add Go CLI, GoReleaser config, and release workflow ([2f5a074](https://github.com/jakubwarkusz/t3cord/commit/2f5a0749805a0d221250ca645b7413a18cef03ba))
+- Add npm launcher wrapper and publish job for native Go binaries ([50ae08c](https://github.com/jakubwarkusz/t3cord/commit/50ae08c6f8f8021e429383f093f1df5ee905d28a))
+
+### Fixed
+
+- Reset session timer across OS sleep gaps and idle periods ([2759ead](https://github.com/jakubwarkusz/t3cord/commit/2759ead05762311b4ea1fce2fe40aba4a8eb257b))
+- Address review issues across IPC, privacy, CLI, systemd, and npm launcher ([6be1399](https://github.com/jakubwarkusz/t3cord/commit/6be1399957765ee5665f3ef7811f4b71e06d2acc))
+- Bound Windows IPC dial timeout and preserve Unicode case folding in privacy regexes ([7b96709](https://github.com/jakubwarkusz/t3cord/commit/7b96709534a073e41a8b866560e9a47e2fca4d86))
+- Match ECMAScript whitespace and escaped Unicode in privacy regexes ([2c7cc41](https://github.com/jakubwarkusz/t3cord/commit/2c7cc411b9e724aa9b68f65dbdca54f99a0c9fcf))
+
+### Performance
+
+- Stream usage cache and model rates to cut daemon memory ([b5c8882](https://github.com/jakubwarkusz/t3cord/commit/b5c88826c5c59e863b613be2b8e0e9464a5df8dd))
+
+### Miscellaneous
+
+- Initialize Go module, tooling, lefthook, and CI ([fd37f23](https://github.com/jakubwarkusz/t3cord/commit/fd37f23c87d959803e897b42e8fe8c0b3240d4dd))
+
 ## [0.4.2] - 2026-12-08
 
 ### Added
@@ -80,6 +106,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Initialize repository, toolchain, lefthook, and CI ([24b100b](https://github.com/jakubwarkusz/t3cord/commit/24b100b8c229daac29663e369b7fe6cec26ba3fe))
 - Add release workflow, cliff config, and package metadata ([d92e42d](https://github.com/jakubwarkusz/t3cord/commit/d92e42d9a0961956ad496d9f30218d7bd6d18232))
 
+[1.0.0]: https://github.com/jakubwarkusz/t3cord/compare/v0.4.2..v1.0.0
 [0.4.2]: https://github.com/jakubwarkusz/t3cord/compare/v0.4.1..v0.4.2
 [0.4.1]: https://github.com/jakubwarkusz/t3cord/compare/v0.4.0..v0.4.1
 [0.4.0]: https://github.com/jakubwarkusz/t3cord/compare/v0.3.2..v0.4.0
